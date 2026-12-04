@@ -14,7 +14,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, isAbsolute } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { writeFileSync } from 'node:fs';
 
@@ -300,6 +300,9 @@ async function runSoak(seconds, outPath) {
       'unrecoverable child-process exits. survived_full_duration=false only if a child died for good.',
   };
   if (outPath) {
+    if (isAbsolute(outPath) || outPath.split(/[/\\]/).some((s) => s === '..')) {
+      throw new Error('Invalid file path');
+    }
     try {
       writeFileSync(outPath, JSON.stringify(receipt));
       writeFileSync(`${outPath}.done`, `ok=${receipt.ok} survived=${receipt.survived_full_duration}\n`);
