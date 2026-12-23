@@ -75,6 +75,7 @@ for (const [name, frames, extra] of [
 async function freeze(name, extra) {
   const p = port++;
   const out = `${dir}/${name}.ts`;
+  fs.rmSync(out, { force: true }); // a file left by an earlier run would trigger the freeze too soon.
   const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', '-flush_packets', '1', out], { stdio: 'ignore' });
   await wait(700);
   const req = push('short.mp4', p, `${Q}${extra}`);
