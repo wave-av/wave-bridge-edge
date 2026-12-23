@@ -25,6 +25,11 @@ MoQ strand's outbound WebSocket.
   **No fabrication:** if the ffmpeg binary is missing it fail-closes to an honest `501`.
   - The push runs in real time, so the request stays open for as long as the recording lasts.
   - `linger=5` is added unless `destUrl` sets its own. ffmpeg reads `latency` in microseconds.
+  - `linger` may be set once, from 0 to 60 seconds.
+  - The last few packets of a recording can still be lost even though the answer is 200.
+  - Closing the request stops the push.
+  - A failed push returns a fixed reason, never ffmpeg's own text, which can contain secrets.
+  - A gap of more than about a minute in the recording's timestamps ends the push.
   - A push with no new bytes for 60 s plus the linger time stops (`SRT_STALL_TIMEOUT_MS`), as does one longer than 6 h
     (`SRT_PUSH_TIMEOUT_MS`).
 - **`smoke.sh`** — pushes test clips through the built image and counts the received frames.

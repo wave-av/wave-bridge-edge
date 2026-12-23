@@ -15,7 +15,8 @@
 //
 // PACING — SRT is a live transport: a receiver drops what arrives too late or too fast. `-re` sends the
 // recording in real time, so a push takes as long as the recording. `linger` keeps the socket open after
-// the last packet until it is acknowledged (at most LINGER_SECONDS); without it the final frames are lost.
+// the last packet until it is acknowledged (at most LINGER_SECONDS). Without it the final frames are lost.
+// With it the last few packets, mostly audio, can still go missing. The cause is not known yet.
 //
 // HONESTY: a 200 here means ffmpeg exited 0 having sent bytes — NOT a wire receipt by itself. The
 // terminal proof (per docs/runbook-srt-egress-arm.md Step 7) is the first frame locking in `ffplay
@@ -41,6 +42,7 @@ const SERVICE = 'wave-srt-egress';
 const FFMPEG = process.env.FFMPEG_BIN ?? '/usr/local/bin/ffmpeg';
 const MAX_BODY = 64 * 1024; // descriptor is tiny JSON; bound it so a request can't buffer unbounded.
 const LINGER_SECONDS = 5;
+const MAX_LINGER_SECONDS = 60;
 
 /** A positive duration from the environment that setTimeout can hold, else the default. */
 function envMs(name, fallback) {
@@ -78,14 +80,27 @@ function isBlockedHost(host) {
   );
 }
 
+const UNSAFE_CHARS = /[\s\u0000-\u001f\u007f]/;
+
+/** Every `linger` value in an srt:// URL, read as ffmpeg reads the query. */
+function lingerValues(url) {
+  const q = url.indexOf('?');
+  if (q === -1) return [];
+  return url.slice(q + 1).split('&').filter((p) => p === 'linger' || p.startsWith('linger=')).map((p) => p.slice(7));
+}
+
 /** Validate the untrusted dial-OUT SRT URL. SRT URLs aren't WHATWG-"special", so parse the authority via
  *  an http shadow (scheme swapped for parsing only; the returned value keeps `srt:`). */
 function validateDest(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return { ok: false, reason: 'destUrl is required' };
   const colon = raw.indexOf(':');
   if (colon <= 0) return { ok: false, reason: 'destUrl must be an absolute URL with a scheme' };
-  if (raw.slice(0, colon + 1).toLowerCase() !== 'srt:')
-    return { ok: false, reason: 'destUrl scheme must be srt: (e.g. srt://host:9000?mode=caller)' };
+  if (raw.slice(0, colon + 3).toLowerCase() !== 'srt://')
+    return { ok: false, reason: 'destUrl must start with srt:// (e.g. srt://host:9000?mode=caller)' };
+  if (UNSAFE_CHARS.test(raw)) return { ok: false, reason: 'destUrl must not contain spaces or control characters' };
+  const linger = lingerValues(raw);
+  if (linger.length > 1 || (linger.length === 1 && !(/^\d{1,2}$/.test(linger[0]) && Number(linger[0]) <= MAX_LINGER_SECONDS)))
+    return { ok: false, reason: `destUrl may set linger once, as whole seconds from 0 to ${MAX_LINGER_SECONDS}` };
   let host, port;
   try {
     const shadow = new URL(`http:${raw.slice(colon + 1)}`);
@@ -102,6 +117,8 @@ function validateDest(raw) {
 /** Validate the untrusted source object URL — must be a real-host HTTPS signed GET (the R2 object). */
 function validateObjectUrl(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return { ok: false, reason: 'objectUrl is required' };
+  if (!/^https:\/\//i.test(raw)) return { ok: false, reason: 'objectUrl must start with https://' };
+  if (UNSAFE_CHARS.test(raw)) return { ok: false, reason: 'objectUrl must not contain spaces or control characters' };
   let u;
   try {
     u = new URL(raw);
@@ -119,26 +136,29 @@ let ffmpegReady = false; // probed once at startup; gates armed-vs-scaffold hone
 function withLinger(destUrl) {
   const q = destUrl.indexOf('?');
   if (q === -1) return `${destUrl}?linger=${LINGER_SECONDS}`;
-  if (new URLSearchParams(destUrl.slice(q + 1)).has('linger')) return destUrl;
+  if (lingerValues(destUrl).length > 0) return destUrl;
   return `${destUrl}${/[?&]$/.test(destUrl) ? '' : '&'}linger=${LINGER_SECONDS}`;
 }
 
-/** ffmpeg names its inputs and outputs in errors. Drop every URL: objectUrl is signed and destUrl can
- *  carry an SRT passphrase. */
-function redactUrls(text) {
-  return text.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url removed]');
+/** ffmpeg's own text can repeat the signed source URL, the SRT passphrase or any option value, in forms no
+ *  filter catches reliably. The caller gets one of these fixed reasons and never the text. */
+function failureReason(stderr) {
+  if (/Server returned 4\d\d|Server returned 4XX/i.test(stderr)) return 'the source refused the request (HTTP 4xx)';
+  if (/Server returned 5\d\d|Server returned 5XX/i.test(stderr)) return 'the source failed (HTTP 5xx)';
+  if (/Error opening input/i.test(stderr)) return 'the source could not be opened';
+  if (/Error opening output/i.test(stderr)) return 'the SRT destination could not be opened';
+  return 'the push failed before it finished';
 }
 
 /** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added.
- *  A caller's linger counts up to 60 s; one that hangs for longer is stopped. */
+ *  A gap in the recording's timestamps also sends nothing, so a longer gap than this ends the push. */
 function stallLimitMs(dest) {
-  const linger = Number(new URLSearchParams(dest.slice(dest.indexOf('?') + 1)).get('linger')) || 0;
-  return STALL_TIMEOUT_MS + Math.min(Math.max(linger, 0), 60) * 1000;
+  return STALL_TIMEOUT_MS + Number(lingerValues(dest)[0]) * 1000;
 }
 
 /** Spawn ffmpeg to pull objectUrl and push to destUrl as MPEG-TS over SRT caller. Resolves a receipt.
  *  Never throws; a failed push resolves { ok:false }. bytes_sent is parsed from ffmpeg's progress feed. */
-function pushSrt(objectUrl, destUrl) {
+function pushSrt(objectUrl, destUrl, res) {
   return new Promise((resolve) => {
     const dest = withLinger(destUrl);
     const stallMs = stallLimitMs(dest);
@@ -159,7 +179,11 @@ function pushSrt(objectUrl, destUrl) {
     const timer = setTimeout(() => stop('push exceeded the total time limit'), PUSH_TIMEOUT_MS);
     const onStall = () => stop('push made no progress within the stall limit');
     let stallTimer = setTimeout(onStall, stallMs);
-    const clearTimers = () => { clearTimeout(timer); clearTimeout(stallTimer); };
+    // Without this a retry after a dropped request would send the recording twice.
+    const onClientGone = () => stop('the client disconnected');
+    res.once('close', onClientGone);
+    if (res.destroyed) onClientGone();
+    const clearTimers = () => { clearTimeout(timer); clearTimeout(stallTimer); res.off('close', onClientGone); };
 
     child.stdout.on('data', (b) => {
       const m = String(b).match(/total_size=(\d+)/g);
@@ -172,16 +196,15 @@ function pushSrt(objectUrl, destUrl) {
     });
     child.stderr.on('data', (b) => {
       stderr += String(b);
-      // Bound memory: keep only the tail, minus its cut first line, so no half URL escapes redactUrls.
-      if (stderr.length > 8192) stderr = stderr.slice(-8192).replace(/^[^\n]*\n?/, '');
+      if (stderr.length > 8192) stderr = stderr.slice(-8192); // keep only the tail; bound memory.
     });
-    child.on('error', (err) => {
+    child.on('error', () => {
       clearTimers();
-      resolve({ ok: false, code: -1, bytesSent, stderr: stderr || String(err.message) });
+      resolve({ ok: false, code: -1, bytesSent, reason: 'the sender could not be started' });
     });
     child.on('close', (code) => {
       clearTimers();
-      resolve({ ok: code === 0, code, bytesSent, stderr: stopped ? `${stderr}\n${stopped}` : stderr });
+      resolve({ ok: code === 0, code, bytesSent, reason: stopped || failureReason(stderr) });
     });
   });
 }
@@ -228,7 +251,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const r = await pushSrt(ov.objectUrl, dv.destUrl);
+  const r = await pushSrt(ov.objectUrl, dv.destUrl, res);
+  if (res.destroyed) return; // nobody is left to answer.
   const status = r.ok ? 200 : 502;
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify({
@@ -242,7 +266,7 @@ const server = http.createServer(async (req, res) => {
     ffmpeg_exit: r.code,
     // Echo ONLY presence flags, never the signed URL itself (no secret/URL leak into logs/responses).
     received: { target: typeof d.target === 'string' ? d.target : 'srt', has_object_url: true, has_dest_url: true },
-    ...(r.ok ? {} : { error: 'SRT_EGRESS_PUSH_FAILED', detail: redactUrls(r.stderr).trim().slice(-2048) }),
+    ...(r.ok ? {} : { error: 'SRT_EGRESS_PUSH_FAILED', detail: r.reason }),
   }));
 });
 

@@ -18,8 +18,8 @@ let failed = 0;
 const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${info}`); };
 
 for (const [name, frames] of [['short', 200], ['long', 750]]) {
-  const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25',
-    '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '4M', '-pix_fmt', 'yuv420p',
+  const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-shortest',
+    '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '4M', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
     '-g', '25', `${dir}/${name}.mp4`], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);
 }
@@ -66,11 +66,53 @@ for (const [name, frames, extra] of [
   check(`${name} clip, options "${extra}"`, r.status === 200 && Number(got) === frames, `http ${r.status}, ${got || 0} of ${frames} frames`);
 }
 
+const leaks = (body) => JSON.stringify(body).includes(SECRET);
 for (const [name, file, limit] of [['missing source', 'none.mp4', 4000], ['source that never answers', 'hang.mp4', 12000]]) {
   const t = Date.now();
   const r = await push(file, port++, `${Q}&passphrase=${SECRET}`);
   const ms = Date.now() - t;
-  check(name, r.status === 502 && ms < limit && !JSON.stringify(r.body).includes(SECRET), `http ${r.status} after ${ms} ms, detail ${JSON.stringify(r.body.detail)}`);
+  check(name, r.status === 502 && ms < limit && !leaks(r.body), `http ${r.status} after ${ms} ms, detail ${JSON.stringify(r.body.detail)}`);
+}
+
+// Requests that must fail without repeating anything secret.
+const src = `https://${ip}:8443/short.mp4?sig=${SECRET}`;
+const dst = `srt://${ip}:9999${Q}`;
+for (const [name, objectUrl, destUrl, want] of [
+  ['source without slashes', src.replace('https://', 'https:'), dst, 400],
+  ['source with one slash', src.replace('https://', 'https:/'), dst, 400],
+  ['space in the source', src.replace('sig=', 'sig=a '), dst, 400],
+  ['destination without slashes', src, `${dst.replace('srt://', 'srt:')}&passphrase=${SECRET}`, 400],
+  ['space in the passphrase', src, `${dst}&passphrase=a ${SECRET}`, 400],
+  ['space in the stream id', src, `${dst}&streamid=a ${SECRET}`, 400],
+  ['repeated linger', src, `${dst}&linger=0&linger=5`, 400],
+  ['linger above 60', src, `${dst}&linger=70`, 400],
+  ['linger that is not a number', src, `${dst}&linger=5s`, 400],
+  ['invalid option value', src, `${dst}&pbkeylen=${SECRET}`, 502],
+  ['invalid transport type', src, `${dst}&transtype=${SECRET}`, 502],
+]) {
+  const res = await fetch('http://127.0.0.1:8080/egress', { method: 'POST', body: JSON.stringify({ target: 'srt', objectUrl, destUrl }) });
+  const body = await res.json();
+  check(name, res.status === want && !leaks(body), `http ${res.status}, ${JSON.stringify(body.detail ?? body.reason)}`);
+}
+
+// The push must stop when the client goes away.
+{
+  const senders = () => fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).filter((p) => {
+    try { return fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('-progress'); } catch { return false; }
+  }).length;
+  const p = port++;
+  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/gone.ts`], { stdio: 'ignore' });
+  await wait(700);
+  const ctl = new AbortController();
+  const req = fetch('http://127.0.0.1:8080/egress', { method: 'POST', signal: ctl.signal, body: JSON.stringify({ target: 'srt', objectUrl: `https://${ip}:8443/long.mp4`, destUrl: `srt://${ip}:${p}${Q}` }) }).catch(() => {});
+  await wait(3000);
+  const before = senders();
+  ctl.abort();
+  await req;
+  await wait(1000);
+  const after = senders();
+  rx.kill('SIGKILL');
+  check('client disconnects', before === 1 && after === 0, `${before} sender running before, ${after} after`);
 }
 
 srv.kill();
