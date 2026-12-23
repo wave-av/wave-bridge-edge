@@ -1,9 +1,12 @@
 // Smoke test for server.mjs: push real clips over SRT and count the frames the receiver got.
+// The frame checks can fail now and then: the last few packets of a push are sometimes lost and the cause
+// is not known yet. Do not loosen them. Any other failure is a new fault.
 // Runs inside the egress image and publishes no ports. From the repository root:
 //
 //   docker build -t wave-srt-egress:smoke containers/srt/egress
 //   docker run --rm --user 0 -v "$PWD/containers/srt/egress:/t:ro" --entrypoint bash wave-srt-egress:smoke /t/smoke.sh
 import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -113,6 +116,34 @@ for (const [name, objectUrl, destUrl, want] of [
   const after = senders();
   rx.kill('SIGKILL');
   check('client disconnects', before === 1 && after === 0, `${before} sender running before, ${after} after`);
+}
+
+// A broken request must not end the server, which would also end every other push.
+{
+  const p = port++;
+  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/other.ts`], { stdio: 'ignore' });
+  await wait(700);
+  const other = push('short.mp4', p, Q).catch((err) => ({ status: String(err) }));
+  await wait(1000);
+  const sock = net.connect(8080, '127.0.0.1');
+  sock.on('error', () => {});
+  sock.write('POST /egress HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"target":');
+  await wait(300);
+  sock.destroy();
+  await wait(300);
+  for (const body of ['null', '[]', '7']) {
+    const status = await fetch('http://127.0.0.1:8080/egress', { method: 'POST', body }).then((r) => r.status, String);
+    check(`body is ${body}`, status === 400, `http ${status}`);
+  }
+  // A request target that is not a valid URL.
+  const raw = net.connect(8080, '127.0.0.1');
+  raw.on('error', () => {});
+  raw.write('GET //[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
+  await wait(300);
+  raw.destroy();
+  const r = await other;
+  rx.kill('SIGKILL');
+  check('other push survives broken requests', r.status === 200 && srv.exitCode === null, `http ${r.status}, server exit code ${srv.exitCode}`);
 }
 
 srv.kill();

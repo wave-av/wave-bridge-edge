@@ -54,7 +54,8 @@ function envMs(name, fallback) {
 const PUSH_TIMEOUT_MS = envMs('SRT_PUSH_TIMEOUT_MS', 6 * 60 * 60 * 1000);
 const STALL_TIMEOUT_MS = envMs('SRT_STALL_TIMEOUT_MS', 60 * 1000);
 
-/** Read a bounded JSON body without buffering unboundedly. Returns {} on empty/oversize/invalid. */
+/** Read a bounded JSON object without buffering unboundedly. Returns {} on empty/oversize/invalid/non-object.
+ *  Rejects when the client disconnects mid-body; the server's catch handles that. */
 async function readJson(req) {
   const chunks = [];
   let size = 0;
@@ -65,7 +66,8 @@ async function readJson(req) {
   }
   if (!chunks.length) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
     return {};
   }
@@ -209,7 +211,7 @@ function pushSrt(objectUrl, destUrl, res) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   const url = new URL(req.url, 'http://container');
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -268,6 +270,16 @@ const server = http.createServer(async (req, res) => {
     received: { target: typeof d.target === 'string' ? d.target : 'srt', has_object_url: true, has_dest_url: true },
     ...(r.ok ? {} : { error: 'SRT_EGRESS_PUSH_FAILED', detail: r.reason }),
   }));
+}
+
+// One broken request must never end the process: other pushes run in it, some for hours.
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (res.destroyed) return; // the client left, so nobody is waiting for an answer.
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ ok: false, error: 'INTERNAL_ERROR', service: SERVICE }));
+  });
 });
 
 // Probe the sender once at startup so /health and the egress gate tell the truth about what this image can do.
