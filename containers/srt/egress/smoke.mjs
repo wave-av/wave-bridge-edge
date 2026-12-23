@@ -1,5 +1,5 @@
 // Smoke test for server.mjs: push real clips over SRT and count the frames the receiver got.
-// The frame checks can fail now and then: the last few packets of a push are sometimes lost and the cause
+// The frame checks often fail by one frame: the last few packets of a push are sometimes lost and the cause
 // is not known yet. Do not loosen them. Any other failure is a new fault.
 // Runs inside the egress image and publishes no ports. From the repository root:
 //
