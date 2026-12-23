@@ -67,21 +67,47 @@ for (const [name, frames, extra] of [
   await Promise.race([done, wait(8000)]);
   rx.kill('SIGKILL');
   const video = packets(out, 'v'), audio = packets(out, 'a'), wantAudio = packets(`${dir}/${name}.mp4`, 'a');
-  check(`${name} clip, options "${extra}"`, r.status === 200 && video === frames && wantAudio > 0 && audio === wantAudio,
-    `http ${r.status}, ${video} of ${frames} frames, ${audio} of ${wantAudio} audio packets`);
+  check(`${name} clip, options "${extra}"`, r.status === 200 && video === frames && wantAudio > 0 && audio === wantAudio && r.body.packets_dropped === 0,
+    `http ${r.status}, ${video} of ${frames} frames, ${audio} of ${wantAudio} audio packets, ${r.body.packets_dropped} dropped`);
 }
 
-// A receiver that freezes before the end must not be reported as a success.
-{
+// Freeze the receiver once it has about five of the eight seconds.
+async function freeze(name, extra) {
   const p = port++;
-  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/frozen.ts`], { stdio: 'ignore' });
+  const out = `${dir}/${name}.ts`;
+  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', '-flush_packets', '1', out], { stdio: 'ignore' });
   await wait(700);
-  const req = push('short.mp4', p, `${Q}&linger=2`);
-  await wait(6500);
+  const req = push('short.mp4', p, `${Q}${extra}`);
+  const enough = fs.statSync(`${dir}/short.mp4`).size * 0.6;
+  for (let i = 0; i < 300 && !(fs.existsSync(out) && fs.statSync(out).size > enough); i++) await wait(50);
   rx.kill('SIGSTOP');
+  return { rx, req };
+}
+
+// A receiver that freezes before the end must not be reported as a success. libsrt may break the connection first.
+{
+  const { rx, req } = await freeze('frozen', '&linger=2');
   const r = await req;
   rx.kill('SIGKILL');
-  check('receiver freezes before the end', r.status === 502 && /did not confirm/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
+  check('receiver freezes before the end', r.status === 502 && /did not confirm|ended early/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
+}
+
+// A receiver that stalls and recovers loses packets. The answer must say so.
+{
+  const { rx, req } = await freeze('stalled', '');
+  await wait(2500);
+  rx.kill('SIGCONT');
+  const r = await req;
+  rx.kill('SIGKILL');
+  check('receiver stalls and recovers', r.status === 200 && r.body.packets_dropped > 0, `http ${r.status}, ${r.body.packets_dropped} packets dropped`);
+}
+
+// A receiver that leaves early is a broken connection.
+{
+  const { rx, req } = await freeze('left', '');
+  rx.kill('SIGKILL');
+  const r = await req;
+  check('receiver leaves early', r.status === 502 && !/did not confirm/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
 }
 
 const leaks = (body) => JSON.stringify(body).includes(SECRET);
@@ -103,6 +129,7 @@ for (const [name, objectUrl, destUrl, want] of [
   ['space in the passphrase', src, `${dst}&passphrase=a ${SECRET}`, 400],
   ['space in the stream id', src, `${dst}&streamid=a ${SECRET}`, 400],
   ['repeated linger', src, `${dst}&linger=0&linger=5`, 400],
+  ['encoded option name', src, `${dst}&linger=5&%6cinger=0`, 400],
   ['linger above 60', src, `${dst}&linger=70`, 400],
   ['linger that is not a number', src, `${dst}&linger=5s`, 400],
   ['invalid option value', src, `${dst}&pbkeylen=${SECRET}`, 502],

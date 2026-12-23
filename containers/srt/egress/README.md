@@ -26,14 +26,16 @@ MoQ strand's outbound WebSocket.
   - The push runs in real time, so the request stays open for as long as the recording lasts.
   - `linger=5` is added unless `destUrl` sets its own. ffmpeg reads `latency` in microseconds.
   - `linger` may be set once, from 0 to 60 seconds.
-  - The push ends when the receiver has acknowledged everything, plus its latency (at most 30 s). If that
-    takes longer than `linger`, the answer is 502. With `linger=0` the end is neither awaited nor checked.
+  - After the last packet, the push waits up to `linger` seconds until the receiver has acknowledged the end, or
+    answers 502. It then waits for the receiver's latency (at most 30 s). With `linger=0` the end is not checked.
+  - If the receiver or the network stalls for more than about a second, packets can be lost and the push goes on.
+    `packets_dropped` counts the ones the sender gave up on. Packets that the receiver discards are not counted.
   - Closing the request stops the push.
   - A failed push returns a fixed reason, never ffmpeg's own text, which can contain secrets.
   - A gap of more than about a minute in the recording's timestamps ends the push.
   - A push with no new bytes for 60 s plus the linger time stops (`SRT_STALL_TIMEOUT_MS`), as does one longer than 6 h
     (`SRT_PUSH_TIMEOUT_MS`).
-- **`smoke.sh`** — pushes test clips through the built image and counts the received frames.
+- **`smoke.sh`** — pushes test clips through the built image and counts the received frames and audio packets.
 - **`ffmpeg-srt-close.patch`** — makes ffmpeg send the end of a stream before it closes the SRT socket.
 - **ffmpeg** (built `--enable-libsrt`) + **libsrt v1.5.7** — the real wire sender. `-c copy` remuxes
   H.264/AAC recordings straight into MPEG-TS; libx264 is available for the transcode fallback.

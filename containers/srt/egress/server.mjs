@@ -9,15 +9,18 @@
 // request it spawns ffmpeg (built --enable-libsrt) to PULL the short-lived signed objectUrl (outbound
 // HTTPS GET) and push it to the customer's SRT listener:
 //   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=200000&linger=5
-// and returns a REAL receipt: { ok, bytes_sent, ffmpeg_exit } (200 on exit 0, 502 on a failed push). If
-// the ffmpeg binary is somehow absent (a mis-built image), it FAIL-CLOSES to an honest 501 — never a fake
-// success. `-c copy` remuxes when the recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
+// and returns a REAL receipt: { ok, bytes_sent, packets_dropped, ffmpeg_exit } (200 on exit 0, 502 on a
+// failed push). If the ffmpeg binary is somehow absent (a mis-built image), it FAIL-CLOSES to an honest
+// 501 — never a fake success. `-c copy` remuxes when the recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
 //
 // PACING — SRT is a live transport: a receiver drops what arrives too late or too fast. `-re` sends the
 // recording in real time, so a push takes as long as the recording. After the last packet, ffmpeg waits
 // until the receiver has acknowledged everything (at most `linger` seconds) and then for the receiver's
 // latency. Stock ffmpeg does not wait, whatever `linger` says, and loses the end: ffmpeg-srt-close.patch
-// fixes that. If the end is not acknowledged in time, the push fails. With linger=0 nothing is checked.
+// fixes that. If the end is not acknowledged in time, the push fails. With linger=0 the end is not checked.
+//
+// If the receiver or the network stalls for more than about a second, libsrt gives up on late packets and
+// goes on. packets_dropped counts those. Packets that arrive but that the receiver discards are not counted.
 //
 // HONESTY: a 200 here means the receiver's SRT acknowledged the end — NOT that anyone watched it. The
 // terminal proof (per docs/runbook-srt-egress-arm.md Step 7) is the first frame locking in `ffplay
@@ -85,6 +88,12 @@ function isBlockedHost(host) {
 
 const UNSAFE_CHARS = /[\s\u0000-\u001f\u007f]/;
 
+/** ffmpeg decodes option names, so an encoded "linger" would escape the check below. No real name needs it. */
+function hasEncodedOptionName(url) {
+  const q = url.indexOf('?');
+  return q !== -1 && url.slice(q + 1).split('&').some((p) => p.split('=')[0].includes('%'));
+}
+
 /** Every `linger` value in an srt:// URL, read as ffmpeg reads the query. */
 function lingerValues(url) {
   const q = url.indexOf('?');
@@ -101,6 +110,7 @@ function validateDest(raw) {
   if (raw.slice(0, colon + 3).toLowerCase() !== 'srt://')
     return { ok: false, reason: 'destUrl must start with srt:// (e.g. srt://host:9000?mode=caller)' };
   if (UNSAFE_CHARS.test(raw)) return { ok: false, reason: 'destUrl must not contain spaces or control characters' };
+  if (hasEncodedOptionName(raw)) return { ok: false, reason: 'destUrl option names must not be percent-encoded' };
   const linger = lingerValues(raw);
   if (linger.length > 1 || (linger.length === 1 && !(/^\d{1,2}$/.test(linger[0]) && Number(linger[0]) <= MAX_LINGER_SECONDS)))
     return { ok: false, reason: `destUrl may set linger once, as whole seconds from 0 to ${MAX_LINGER_SECONDS}` };
@@ -151,10 +161,18 @@ function failureReason(stderr) {
   if (/Error opening input/i.test(stderr)) return 'the source could not be opened';
   if (/Error opening output/i.test(stderr)) return 'the SRT destination could not be opened';
   if (/did not acknowledge the last packets/i.test(stderr)) return 'the receiver did not confirm the end of the recording';
+  if (/connection ended before the peer acknowledged/i.test(stderr)) return 'the connection to the receiver ended early';
   return 'the push failed before it finished';
 }
 
-/** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added.
+/** How many packets libsrt gave up on because they were too late, from the line our ffmpeg patch logs. */
+function droppedPackets(stderr) {
+  const m = /Gave up on (\d+) late packets/.exec(stderr);
+  return m ? Number(m[1]) : 0;
+}
+
+/** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added. The
+ *  wait for the receiver's latency (up to 30 s) is not, so keep SRT_STALL_TIMEOUT_MS above it.
  *  A gap in the recording's timestamps also sends nothing, so a longer gap than this ends the push. */
 function stallLimitMs(dest) {
   return STALL_TIMEOUT_MS + Number(lingerValues(dest)[0]) * 1000;
@@ -204,11 +222,11 @@ function pushSrt(objectUrl, destUrl, res) {
     });
     child.on('error', () => {
       clearTimers();
-      resolve({ ok: false, code: -1, bytesSent, reason: 'the sender could not be started' });
+      resolve({ ok: false, code: -1, bytesSent, dropped: 0, reason: 'the sender could not be started' });
     });
     child.on('close', (code) => {
       clearTimers();
-      resolve({ ok: code === 0, code, bytesSent, reason: stopped || failureReason(stderr) });
+      resolve({ ok: code === 0, code, bytesSent, dropped: droppedPackets(stderr), reason: stopped || failureReason(stderr) });
     });
   });
 }
@@ -267,6 +285,7 @@ async function handle(req, res) {
     live: true,
     transport: 'srt-caller',
     bytes_sent: r.bytesSent,
+    packets_dropped: r.dropped,
     ffmpeg_exit: r.code,
     // Echo ONLY presence flags, never the signed URL itself (no secret/URL leak into logs/responses).
     received: { target: typeof d.target === 'string' ? d.target : 'srt', has_object_url: true, has_dest_url: true },
