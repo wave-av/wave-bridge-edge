@@ -12,8 +12,8 @@ All notable changes to this project are documented here. The format is based on
   answered 200 while the receiver lost most frames. A patch to ffmpeg makes it wait
   until the receiver has acknowledged the last packets (5 seconds unless `linger` is set),
   and the push fails if that does not happen. `packets_dropped` counts packets that the
-  sender gave up on. Failed pushes return a fixed reason instead of ffmpeg's text, and
-  closing the request stops the push.
+  sender gave up on. A source that breaks off midway now fails the push. Failed pushes
+  return a fixed reason instead of ffmpeg's text, and closing the request stops the push.
 
 - SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
   CVE-2026-55869. The ingress image also installs `tcl`, without which its

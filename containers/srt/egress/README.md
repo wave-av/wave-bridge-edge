@@ -30,6 +30,7 @@ MoQ strand's outbound WebSocket.
     answers 502. It then waits for the receiver's latency (at most 30 s). With `linger=0` the end is not checked.
   - If the receiver or the network stalls for more than about a second, packets can be lost and the push goes on.
     `packets_dropped` counts the ones the sender gave up on. Packets that the receiver discards are not counted.
+  - If the source breaks off midway, the part that was read is still sent and the answer is 502.
   - Closing the request stops the push.
   - A failed push returns a fixed reason, never ffmpeg's own text, which can contain secrets.
   - A gap of more than about a minute in the recording's timestamps ends the push.

@@ -10,8 +10,9 @@
 // HTTPS GET) and push it to the customer's SRT listener:
 //   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=200000&linger=5
 // and returns a REAL receipt: { ok, bytes_sent, packets_dropped, ffmpeg_exit } (200 on exit 0, 502 on a
-// failed push). If the ffmpeg binary is somehow absent (a mis-built image), it FAIL-CLOSES to an honest
-// 501 — never a fake success. `-c copy` remuxes when the recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
+// failed push or a source that broke off). If the ffmpeg binary is somehow absent (a mis-built image), it
+// FAIL-CLOSES to an honest 501 — never a fake success. `-c copy` remuxes when the
+// recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
 //
 // PACING — SRT is a live transport: a receiver drops what arrives too late or too fast. `-re` sends the
 // recording in real time, so a push takes as long as the recording. After the last packet, ffmpeg waits
@@ -165,6 +166,9 @@ function failureReason(stderr) {
   return 'the push failed before it finished';
 }
 
+/** ffmpeg logs a source that breaks off midway, but usually still exits 0. */
+const SOURCE_BROKE = /partial file|Error during demuxing/i;
+
 /** How many packets libsrt gave up on because they were too late, from the line our ffmpeg patch logs. */
 function droppedPackets(stderr) {
   const m = /Gave up on (\d+) late packets/.exec(stderr);
@@ -197,6 +201,7 @@ function pushSrt(objectUrl, destUrl, res) {
     let bytesSent = 0;
     let stderr = '';
     let stopped = '';
+    let sourceBroke = false;
     const stop = (reason) => { stopped = reason; child.kill('SIGKILL'); };
     const timer = setTimeout(() => stop('push exceeded the total time limit'), PUSH_TIMEOUT_MS);
     const onStall = () => stop('push made no progress within the stall limit');
@@ -218,6 +223,7 @@ function pushSrt(objectUrl, destUrl, res) {
     });
     child.stderr.on('data', (b) => {
       stderr += String(b);
+      sourceBroke ||= SOURCE_BROKE.test(stderr);
       if (stderr.length > 8192) stderr = stderr.slice(-8192); // keep only the tail; bound memory.
     });
     child.on('error', () => {
@@ -226,7 +232,8 @@ function pushSrt(objectUrl, destUrl, res) {
     });
     child.on('close', (code) => {
       clearTimers();
-      resolve({ ok: code === 0, code, bytesSent, dropped: droppedPackets(stderr), reason: stopped || failureReason(stderr) });
+      const reason = stopped || (sourceBroke ? 'the source ended before the recording was complete' : failureReason(stderr));
+      resolve({ ok: code === 0 && !sourceBroke, code, bytesSent, dropped: droppedPackets(stderr), reason });
     });
   });
 }

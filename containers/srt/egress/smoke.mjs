@@ -24,13 +24,25 @@ const packets = (file, stream) => Number(spawnSync('ffprobe', ['-v', 'error', '-
 for (const [name, frames] of [['short', 200], ['long', 750]]) {
   const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-shortest',
     '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '4M', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-    '-g', '25', `${dir}/${name}.mp4`], { encoding: 'utf8' });
+    '-g', '25', '-movflags', '+faststart', `${dir}/${name}.mp4`], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);
 }
+
+// Where /cut.mp4 breaks off: at the start of a video packet about halfway. ffmpeg exits 0 for that.
+const cutAt = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pos', '-of', 'csv=p=0', `${dir}/short.mp4`], { encoding: 'utf8' })
+  .stdout.trim().split('\n').map((l) => parseInt(l, 10)).sort((a, b) => a - b)[100];
 
 https.createServer({ key: fs.readFileSync(`${dir}/key.pem`), cert: fs.readFileSync(`${dir}/cert.pem`) }, (req, res) => {
   const path = new URL(req.url, 'https://x').pathname;
   if (path === '/hang.mp4') return; // never answers
+  if (path === '/cut.mp4') {
+    const whole = fs.readFileSync(`${dir}/short.mp4`);
+    const from = Number(/bytes=(\d+)/.exec(req.headers.range ?? '')?.[1] ?? 0);
+    if (from >= cutAt) { res.writeHead(503); res.end(); return; }
+    res.writeHead(206, { 'accept-ranges': 'bytes', 'content-length': whole.length - from, 'content-range': `bytes ${from}-${whole.length - 1}/${whole.length}` });
+    res.write(whole.subarray(from, cutAt), () => setTimeout(() => res.destroy(), 200));
+    return;
+  }
   const file = dir + path;
   if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
   const size = fs.statSync(file).size;
@@ -112,6 +124,17 @@ async function freeze(name, extra) {
 }
 
 const leaks = (body) => JSON.stringify(body).includes(SECRET);
+
+// A source that breaks off midway must not be reported as a success, although ffmpeg exits 0.
+{
+  const p = port++;
+  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/cut.ts`], { stdio: 'ignore' });
+  await wait(700);
+  const r = await push('cut.mp4', p, Q);
+  rx.kill('SIGKILL');
+  check('source breaks off midway', r.status === 502 && r.body.ffmpeg_exit === 0 && /source ended before/.test(r.body.detail) && !leaks(r.body), `http ${r.status}, ffmpeg exit ${r.body.ffmpeg_exit}, detail ${JSON.stringify(r.body.detail)}`);
+}
+
 for (const [name, file, limit] of [['missing source', 'none.mp4', 4000], ['source that never answers', 'hang.mp4', 12000]]) {
   const t = Date.now();
   const r = await push(file, port++, `${Q}&passphrase=${SECRET}`);
