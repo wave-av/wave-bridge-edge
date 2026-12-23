@@ -105,7 +105,7 @@ async function freeze(name, extra) {
   check('receiver freezes before the end', r.status === 502 && /did not confirm|ended early/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
 }
 
-// A receiver that stalls and recovers loses packets. The answer must say so.
+// When a receiver stalls and recovers, the sender gives up on late packets. The answer must say so.
 {
   const { rx, req } = await freeze('stalled', '');
   await wait(2500);
@@ -120,7 +120,7 @@ async function freeze(name, extra) {
   const { rx, req } = await freeze('left', '');
   rx.kill('SIGKILL');
   const r = await req;
-  check('receiver leaves early', r.status === 502 && !/did not confirm/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
+  check('receiver leaves early', r.status === 502 && /ended early/.test(r.body.detail) && r.body.packets_dropped === null, `http ${r.status}, ${r.body.packets_dropped} packets dropped, detail ${JSON.stringify(r.body.detail)}`);
 }
 
 const leaks = (body) => JSON.stringify(body).includes(SECRET);

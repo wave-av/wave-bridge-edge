@@ -21,7 +21,7 @@
 // fixes that. If the end is not acknowledged in time, the push fails. With linger=0 the end is not checked.
 //
 // If the receiver or the network stalls for more than about a second, libsrt gives up on late packets and
-// goes on. packets_dropped counts those. Packets that arrive but that the receiver discards are not counted.
+// goes on. packets_dropped counts those, or is null when the count is unknown. Packets that arrive but that the receiver discards are not counted.
 //
 // HONESTY: a 200 here means the receiver's SRT acknowledged the end — NOT that anyone watched it. The
 // terminal proof (per docs/runbook-srt-egress-arm.md Step 7) is the first frame locking in `ffplay
@@ -169,10 +169,12 @@ function failureReason(stderr) {
 /** ffmpeg logs a source that breaks off midway, but usually still exits 0. */
 const SOURCE_BROKE = /partial file|Error during demuxing/i;
 
-/** How many packets libsrt gave up on because they were too late, from the line our ffmpeg patch logs. */
-function droppedPackets(stderr) {
+/** How many packets libsrt gave up on because they were too late, from the lines our ffmpeg patch logs.
+ *  null when that is not known, as after a push that failed or a receiver that already left. */
+function droppedPackets(stderr, code) {
   const m = /Gave up on (\d+) late packets/.exec(stderr);
-  return m ? Number(m[1]) : 0;
+  if (m) return Number(m[1]);
+  return code === 0 && !/Late packets could not be counted/.test(stderr) ? 0 : null;
 }
 
 /** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added. The
@@ -228,12 +230,12 @@ function pushSrt(objectUrl, destUrl, res) {
     });
     child.on('error', () => {
       clearTimers();
-      resolve({ ok: false, code: -1, bytesSent, dropped: 0, reason: 'the sender could not be started' });
+      resolve({ ok: false, code: -1, bytesSent, dropped: null, reason: 'the sender could not be started' });
     });
     child.on('close', (code) => {
       clearTimers();
       const reason = stopped || (sourceBroke ? 'the source ended before the recording was complete' : failureReason(stderr));
-      resolve({ ok: code === 0 && !sourceBroke, code, bytesSent, dropped: droppedPackets(stderr), reason });
+      resolve({ ok: code === 0 && !sourceBroke, code, bytesSent, dropped: droppedPackets(stderr, code), reason });
     });
   });
 }

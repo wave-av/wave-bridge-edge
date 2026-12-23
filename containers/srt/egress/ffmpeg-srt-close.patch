@@ -5,28 +5,34 @@ libsrt 1.5.7 then drops them: CSndQueue::worker no longer finds the closed socke
 It also logs how many packets libsrt gave up on because they were too late.
 
 diff --git a/libavformat/libsrt.c b/libavformat/libsrt.c
-index c1d93b2..022bbed 100644
+index c1d93b2..bb5b4db 100644
 --- a/libavformat/libsrt.c
 +++ b/libavformat/libsrt.c
-@@ -608,16 +608,68 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
+@@ -608,16 +608,86 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
      return ret;
  }
  
-+/* Wait until the peer has acknowledged what is still queued, and leave it time to play that.
++/* libsrt gives up on packets that wait too long, and then counts them as acknowledged. Log how many. */
++static void libsrt_log_dropped(URLContext *h)
++{
++    SRTContext *s = h->priv_data;
++    SRT_TRACEBSTATS stats;
++
++    if (srt_bistats(s->fd, &stats, 0, 1) < 0)
++        av_log(h, AV_LOG_ERROR, "Late packets could not be counted\n");
++    else if (stats.pktSndDropTotal > 0)
++        av_log(h, AV_LOG_ERROR, "Gave up on %d late packets\n", stats.pktSndDropTotal);
++}
++
++/* Wait until the peer has acknowledged what is still queued.
 + *
 + * SRTO_LINGER does not do this for the non-blocking sockets used here: srt_close() returns at once and
-+ * libsrt then no longer sends what is still queued. The wait for acknowledgements lasts at most
-+ * s->linger seconds. The peer holds received packets for its latency and can drop them when the
-+ * connection closes, so that time is added. */
++ * libsrt then no longer sends what is still queued. The wait lasts at most s->linger seconds. */
 +static int libsrt_drain(URLContext *h)
 +{
 +    SRTContext *s = h->priv_data;
-+    const int64_t max_hold = 30 * 1000000LL;
 +    int64_t end;
-+    int left, latency, len;
-+
-+    if (!(h->flags & AVIO_FLAG_WRITE) || s->linger <= 0)
-+        return 0;
++    int left, len;
 +
 +    end = av_gettime_relative() + s->linger * 1000000LL;
 +    while (1) {
@@ -47,26 +53,38 @@ index c1d93b2..022bbed 100644
 +            return AVERROR_EXIT;
 +        av_usleep(5000);
 +    }
++    return 0;
++}
 +
-+    len = sizeof(latency);
++/* The peer holds received packets for its latency and can drop them when the connection closes. Leave it
++ * that time. */
++static void libsrt_hold(URLContext *h)
++{
++    SRTContext *s = h->priv_data;
++    const int64_t max_hold = 30 * 1000000LL;
++    int64_t end;
++    int latency, len = sizeof(latency);
++
 +    if (srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len) < 0)
-+        return 0;
++        return;
 +    end = av_gettime_relative() + FFMIN((latency + 100) * 1000LL, max_hold);
 +    while (av_gettime_relative() < end && srt_getsockstate(s->fd) == SRTS_CONNECTED &&
 +           !ff_check_interrupt(&h->interrupt_callback))
 +        av_usleep(5000);
-+    return 0;
 +}
 +
  static int libsrt_close(URLContext *h)
  {
      SRTContext *s = h->priv_data;
-+    SRT_TRACEBSTATS stats;
-+    int ret = libsrt_drain(h);
++    int ret = 0;
 +
-+    /* libsrt also gives up on packets that wait too long, and then counts them as acknowledged. */
-+    if ((h->flags & AVIO_FLAG_WRITE) && srt_bistats(s->fd, &stats, 0, 1) >= 0 && stats.pktSndDropTotal > 0)
-+        av_log(h, AV_LOG_ERROR, "Gave up on %d late packets\n", stats.pktSndDropTotal);
++    if (h->flags & AVIO_FLAG_WRITE) {
++        if (s->linger > 0)
++            ret = libsrt_drain(h);
++        libsrt_log_dropped(h); /* before the hold: a peer that leaves during it makes the count unreadable. */
++        if (s->linger > 0 && ret >= 0)
++            libsrt_hold(h);
++    }
  
      srt_epoll_release(s->eid);
      srt_close(s->fd);
