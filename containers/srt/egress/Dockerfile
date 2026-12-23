@@ -44,6 +44,10 @@ ARG FFMPEG_VERSION=n9.0
 ENV PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
 RUN git clone --depth=1 --branch=${FFMPEG_VERSION} https://git.ffmpeg.org/ffmpeg.git /build/ffmpeg
 WORKDIR /build/ffmpeg
+# Without this patch ffmpeg closes the SRT socket before the last packets are sent. Recheck it when
+# FFMPEG_VERSION changes: the build stops if it no longer applies.
+COPY ffmpeg-srt-close.patch /build/
+RUN git apply /build/ffmpeg-srt-close.patch
 RUN ./configure \
         --prefix=/usr/local \
         --enable-gpl --enable-version3 \
