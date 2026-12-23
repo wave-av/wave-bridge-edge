@@ -14,11 +14,12 @@
 // success. `-c copy` remuxes when the recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
 //
 // PACING — SRT is a live transport: a receiver drops what arrives too late or too fast. `-re` sends the
-// recording in real time, so a push takes as long as the recording. `linger` keeps the socket open after
-// the last packet until it is acknowledged (at most LINGER_SECONDS). Without it the final frames are lost.
-// With it the last few packets, mostly audio, can still go missing. The cause is not known yet.
+// recording in real time, so a push takes as long as the recording. After the last packet, ffmpeg waits
+// until the receiver has acknowledged everything (at most `linger` seconds) and then for the receiver's
+// latency. Stock ffmpeg does not wait, whatever `linger` says, and loses the end: ffmpeg-srt-close.patch
+// fixes that. If the end is not acknowledged in time, the push fails. With linger=0 nothing is checked.
 //
-// HONESTY: a 200 here means ffmpeg exited 0 having sent bytes — NOT a wire receipt by itself. The
+// HONESTY: a 200 here means the receiver's SRT acknowledged the end — NOT that anyone watched it. The
 // terminal proof (per docs/runbook-srt-egress-arm.md Step 7) is the first frame locking in `ffplay
 // srt://…`; this server returns the byte/exit half of that receipt.
 //
@@ -149,6 +150,7 @@ function failureReason(stderr) {
   if (/Server returned 5\d\d|Server returned 5XX/i.test(stderr)) return 'the source failed (HTTP 5xx)';
   if (/Error opening input/i.test(stderr)) return 'the source could not be opened';
   if (/Error opening output/i.test(stderr)) return 'the SRT destination could not be opened';
+  if (/did not acknowledge the last packets/i.test(stderr)) return 'the receiver did not confirm the end of the recording';
   return 'the push failed before it finished';
 }
 

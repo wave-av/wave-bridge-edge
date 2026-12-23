@@ -9,9 +9,10 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - SRT egress sends recordings in real time. Before, it sent as fast as it could and
-  answered 200 while the receiver lost most frames. It also waits up to 5 seconds for
-  the last packets, although a few of them can still be lost. Failed pushes return a
-  fixed reason instead of ffmpeg's text, and closing the request stops the push.
+  answered 200 while the receiver lost most frames. A patch to ffmpeg makes it wait up
+  to 5 seconds until the receiver has the last packets, and the push fails if it does
+  not. Failed pushes return a fixed reason instead of ffmpeg's text, and closing the
+  request stops the push.
 
 - SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
   CVE-2026-55869. The ingress image also installs `tcl`, without which its

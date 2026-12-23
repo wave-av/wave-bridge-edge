@@ -1,0 +1,73 @@
+Send the end of a stream before closing an SRT output.
+
+For ffmpeg n9.0. Without it, ffmpeg closes a non-blocking SRT socket while packets are still queued, and
+libsrt 1.5.7 then drops them: CSndQueue::worker no longer finds the closed socket.
+
+diff --git a/libavformat/libsrt.c b/libavformat/libsrt.c
+index c1d93b2..b5708b1 100644
+--- a/libavformat/libsrt.c
++++ b/libavformat/libsrt.c
+@@ -608,16 +608,62 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
+     return ret;
+ }
+ 
++/* Wait until the peer has received and played everything that was written.
++ *
++ * SRTO_LINGER does not do this for the non-blocking sockets used here: srt_close() returns at once and
++ * libsrt then no longer sends what is still queued. The wait for acknowledgements lasts at most
++ * s->linger seconds. The peer holds received packets for its latency and can drop them when the
++ * connection closes, so that time is added. */
++static int libsrt_drain(URLContext *h)
++{
++    SRTContext *s = h->priv_data;
++    const int64_t max_hold = 30 * 1000000LL;
++    int64_t end;
++    int left, latency, len;
++
++    if (!(h->flags & AVIO_FLAG_WRITE) || s->linger <= 0)
++        return 0;
++
++    end = av_gettime_relative() + s->linger * 1000000LL;
++    while (1) {
++        len = sizeof(left);
++        if (srt_getsockopt(s->fd, 0, SRTO_SNDDATA, &left, &len) < 0)
++            return AVERROR(EIO);
++        if (!left)
++            break;
++        if (srt_getsockstate(s->fd) != SRTS_CONNECTED)
++            return AVERROR(EIO);
++        if (av_gettime_relative() >= end)
++            return AVERROR(ETIMEDOUT);
++        if (ff_check_interrupt(&h->interrupt_callback))
++            return AVERROR_EXIT;
++        av_usleep(5000);
++    }
++
++    len = sizeof(latency);
++    if (srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len) < 0)
++        return 0;
++    end = av_gettime_relative() + FFMIN((latency + 100) * 1000LL, max_hold);
++    while (av_gettime_relative() < end && srt_getsockstate(s->fd) == SRTS_CONNECTED &&
++           !ff_check_interrupt(&h->interrupt_callback))
++        av_usleep(5000);
++    return 0;
++}
++
+ static int libsrt_close(URLContext *h)
+ {
+     SRTContext *s = h->priv_data;
++    int ret = libsrt_drain(h);
++
++    if (ret < 0)
++        av_log(h, AV_LOG_ERROR, "The peer did not acknowledge the last packets\n");
+ 
+     srt_epoll_release(s->eid);
+     srt_close(s->fd);
+ 
+     srt_cleanup();
+ 
+-    return 0;
++    return ret;
+ }
+ 
+ static const AVClass libsrt_class = {

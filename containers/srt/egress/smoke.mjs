@@ -1,6 +1,5 @@
-// Smoke test for server.mjs: push real clips over SRT and count the frames the receiver got.
-// The frame checks often fail by one frame: the last few packets of a push are sometimes lost and the cause
-// is not known yet. Do not loosen them. Any other failure is a new fault.
+// Smoke test for server.mjs: push real clips over SRT and count the video frames and audio packets that the
+// receiver got. Every one must arrive. A loss at the end is mostly audio, so counting video is not enough.
 // Runs inside the egress image and publishes no ports. From the repository root:
 //
 //   docker build -t wave-srt-egress:smoke containers/srt/egress
@@ -19,6 +18,8 @@ const LATENCY = 'latency=200000'; // ffmpeg reads this in microseconds.
 const SECRET = 'signed-link-secret';
 let failed = 0;
 const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${info}`); };
+
+const packets = (file, stream) => Number(spawnSync('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', stream, '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout.trim().split('\n')[0]);
 
 for (const [name, frames] of [['short', 200], ['long', 750]]) {
   const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-shortest',
@@ -65,8 +66,22 @@ for (const [name, frames, extra] of [
   const r = await push(`${name}.mp4`, p, extra);
   await Promise.race([done, wait(8000)]);
   rx.kill('SIGKILL');
-  const got = spawnSync('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout.trim().split('\n')[0];
-  check(`${name} clip, options "${extra}"`, r.status === 200 && Number(got) === frames, `http ${r.status}, ${got || 0} of ${frames} frames`);
+  const video = packets(out, 'v'), audio = packets(out, 'a'), wantAudio = packets(`${dir}/${name}.mp4`, 'a');
+  check(`${name} clip, options "${extra}"`, r.status === 200 && video === frames && wantAudio > 0 && audio === wantAudio,
+    `http ${r.status}, ${video} of ${frames} frames, ${audio} of ${wantAudio} audio packets`);
+}
+
+// A receiver that freezes before the end must not be reported as a success.
+{
+  const p = port++;
+  const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/frozen.ts`], { stdio: 'ignore' });
+  await wait(700);
+  const req = push('short.mp4', p, `${Q}&linger=2`);
+  await wait(6500);
+  rx.kill('SIGSTOP');
+  const r = await req;
+  rx.kill('SIGKILL');
+  check('receiver freezes before the end', r.status === 502 && /did not confirm/.test(r.body.detail), `http ${r.status}, detail ${JSON.stringify(r.body.detail)}`);
 }
 
 const leaks = (body) => JSON.stringify(body).includes(SECRET);
