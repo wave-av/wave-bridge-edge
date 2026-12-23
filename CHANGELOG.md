@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- SRT egress sends recordings in real time and waits for the last packets. Before,
+  it sent as fast as it could and answered 200 while the receiver lost most frames.
+  Failed pushes no longer return the signed source URL or the destination URL.
+
 - SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
   CVE-2026-55869. The ingress image also installs `tcl`, without which its
   build failed at `./configure`. (#236)

@@ -19,10 +19,15 @@ MoQ strand's outbound WebSocket.
   `stage:"armed"` once the ffmpeg sender is present. A `POST` (the Worker forwards `/srt` here verbatim)
   carrying `{ objectUrl, destUrl, target:"srt", org, sessionId }` spawns:
   ```
-  ffmpeg -i <objectUrl> -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=200"
+  ffmpeg -re -i <objectUrl> -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=200000&linger=5"
   ```
   and returns a real receipt `{ ok, bytes_sent, ffmpeg_exit }` (200 on exit 0, 502 on a failed push).
   **No fabrication:** if the ffmpeg binary is missing it fail-closes to an honest `501`.
+  - The push runs in real time, so the request stays open for as long as the recording lasts.
+  - `linger=5` is added unless `destUrl` sets its own. ffmpeg reads `latency` in microseconds.
+  - A push with no new bytes for 60 s plus the linger time stops (`SRT_STALL_TIMEOUT_MS`), as does one longer than 6 h
+    (`SRT_PUSH_TIMEOUT_MS`).
+- **`smoke.sh`** — pushes test clips through the built image and counts the received frames.
 - **ffmpeg** (built `--enable-libsrt`) + **libsrt v1.5.7** — the real wire sender. `-c copy` remuxes
   H.264/AAC recordings straight into MPEG-TS; libx264 is available for the transcode fallback.
 

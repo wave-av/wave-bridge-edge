@@ -8,10 +8,14 @@
 // ARMED (#53) — this server now opens a REAL `srt://` caller session and pushes frames. On an egress
 // request it spawns ffmpeg (built --enable-libsrt) to PULL the short-lived signed objectUrl (outbound
 // HTTPS GET) and push it to the customer's SRT listener:
-//   ffmpeg -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=200
+//   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=200000&linger=5
 // and returns a REAL receipt: { ok, bytes_sent, ffmpeg_exit } (200 on exit 0, 502 on a failed push). If
 // the ffmpeg binary is somehow absent (a mis-built image), it FAIL-CLOSES to an honest 501 — never a fake
 // success. `-c copy` remuxes when the recording codecs already fit MPEG-TS (H.264/AAC); else transcode.
+//
+// PACING — SRT is a live transport: a receiver drops what arrives too late or too fast. `-re` sends the
+// recording in real time, so a push takes as long as the recording. `linger` keeps the socket open after
+// the last packet until it is acknowledged (at most LINGER_SECONDS); without it the final frames are lost.
 //
 // HONESTY: a 200 here means ffmpeg exited 0 having sent bytes — NOT a wire receipt by itself. The
 // terminal proof (per docs/runbook-srt-egress-arm.md Step 7) is the first frame locking in `ffplay
@@ -36,7 +40,17 @@ const PORT = Number(process.env.PORT ?? 8080);
 const SERVICE = 'wave-srt-egress';
 const FFMPEG = process.env.FFMPEG_BIN ?? '/usr/local/bin/ffmpeg';
 const MAX_BODY = 64 * 1024; // descriptor is tiny JSON; bound it so a request can't buffer unbounded.
-const PUSH_TIMEOUT_MS = Number(process.env.SRT_PUSH_TIMEOUT_MS ?? 5 * 60 * 1000); // hard cap a runaway push.
+const LINGER_SECONDS = 5;
+
+/** A positive duration from the environment that setTimeout can hold, else the default. */
+function envMs(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 && n <= 0x7fffffff ? n : fallback;
+}
+// Pushes run in real time, so the total cap must exceed the longest recording. The stall limit is what
+// ends a push that stops moving.
+const PUSH_TIMEOUT_MS = envMs('SRT_PUSH_TIMEOUT_MS', 6 * 60 * 60 * 1000);
+const STALL_TIMEOUT_MS = envMs('SRT_STALL_TIMEOUT_MS', 60 * 1000);
 
 /** Read a bounded JSON body without buffering unboundedly. Returns {} on empty/oversize/invalid. */
 async function readJson(req) {
@@ -101,38 +115,73 @@ function validateObjectUrl(raw) {
 
 let ffmpegReady = false; // probed once at startup; gates armed-vs-scaffold honesty.
 
+/** Add `linger` to an already validated srt:// URL, unless the caller chose a value. */
+function withLinger(destUrl) {
+  const q = destUrl.indexOf('?');
+  if (q === -1) return `${destUrl}?linger=${LINGER_SECONDS}`;
+  if (new URLSearchParams(destUrl.slice(q + 1)).has('linger')) return destUrl;
+  return `${destUrl}${/[?&]$/.test(destUrl) ? '' : '&'}linger=${LINGER_SECONDS}`;
+}
+
+/** ffmpeg names its inputs and outputs in errors. Drop every URL: objectUrl is signed and destUrl can
+ *  carry an SRT passphrase. */
+function redactUrls(text) {
+  return text.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url removed]');
+}
+
+/** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added.
+ *  A caller's linger counts up to 60 s; one that hangs for longer is stopped. */
+function stallLimitMs(dest) {
+  const linger = Number(new URLSearchParams(dest.slice(dest.indexOf('?') + 1)).get('linger')) || 0;
+  return STALL_TIMEOUT_MS + Math.min(Math.max(linger, 0), 60) * 1000;
+}
+
 /** Spawn ffmpeg to pull objectUrl and push to destUrl as MPEG-TS over SRT caller. Resolves a receipt.
  *  Never throws; a failed push resolves { ok:false }. bytes_sent is parsed from ffmpeg's progress feed. */
 function pushSrt(objectUrl, destUrl) {
   return new Promise((resolve) => {
+    const dest = withLinger(destUrl);
+    const stallMs = stallLimitMs(dest);
     const args = [
       '-hide_banner', '-loglevel', 'error',
+      '-re',                   // real-time pacing; see PACING above.
       '-i', objectUrl,
       '-c', 'copy',            // remux-only: H.264/AAC recordings pass straight into MPEG-TS (no re-encode).
       '-f', 'mpegts',
       '-progress', 'pipe:1',   // machine-readable progress on stdout → we read total_size for bytes_sent.
-      destUrl,
+      dest,
     ];
     const child = spawn(FFMPEG, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let bytesSent = 0;
     let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), PUSH_TIMEOUT_MS);
+    let stopped = '';
+    const stop = (reason) => { stopped = reason; child.kill('SIGKILL'); };
+    const timer = setTimeout(() => stop('push exceeded the total time limit'), PUSH_TIMEOUT_MS);
+    const onStall = () => stop('push made no progress within the stall limit');
+    let stallTimer = setTimeout(onStall, stallMs);
+    const clearTimers = () => { clearTimeout(timer); clearTimeout(stallTimer); };
 
     child.stdout.on('data', (b) => {
       const m = String(b).match(/total_size=(\d+)/g);
-      if (m && m.length) bytesSent = Number(m[m.length - 1].split('=')[1]) || bytesSent;
+      const total = m ? Number(m[m.length - 1].split('=')[1]) : 0;
+      if (total > bytesSent) { // only new bytes count as progress; ffmpeg reports even while blocked.
+        bytesSent = total;
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(onStall, stallMs);
+      }
     });
     child.stderr.on('data', (b) => {
       stderr += String(b);
-      if (stderr.length > 8192) stderr = stderr.slice(-8192); // keep only the tail; bound memory.
+      // Bound memory: keep only the tail, minus its cut first line, so no half URL escapes redactUrls.
+      if (stderr.length > 8192) stderr = stderr.slice(-8192).replace(/^[^\n]*\n?/, '');
     });
     child.on('error', (err) => {
-      clearTimeout(timer);
+      clearTimers();
       resolve({ ok: false, code: -1, bytesSent, stderr: stderr || String(err.message) });
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ ok: code === 0, code, bytesSent, stderr });
+      clearTimers();
+      resolve({ ok: code === 0, code, bytesSent, stderr: stopped ? `${stderr}\n${stopped}` : stderr });
     });
   });
 }
@@ -193,7 +242,7 @@ const server = http.createServer(async (req, res) => {
     ffmpeg_exit: r.code,
     // Echo ONLY presence flags, never the signed URL itself (no secret/URL leak into logs/responses).
     received: { target: typeof d.target === 'string' ? d.target : 'srt', has_object_url: true, has_dest_url: true },
-    ...(r.ok ? {} : { error: 'SRT_EGRESS_PUSH_FAILED', detail: r.stderr.trim().slice(-2048) }),
+    ...(r.ok ? {} : { error: 'SRT_EGRESS_PUSH_FAILED', detail: redactUrls(r.stderr).trim().slice(-2048) }),
   }));
 });
 
