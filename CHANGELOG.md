@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
+  CVE-2026-55869. The ingress image also installs `tcl`, without which its
+  build failed at `./configure`. (#236)
+
 - `pr-agent` lane: fork-triggered `/` commands are now refused, and the AI
   call's budget fits inside its step. Three defects, one of them only visible
   once the first was fixed.
