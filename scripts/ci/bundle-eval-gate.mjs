@@ -26,7 +26,7 @@
 // via Docker (verified: `wrangler dev` on the UNMODIFIED wrangler.toml boots clean with zero CF
 // credentials, Docker builds both images, "Ready on" prints) — so containers are not a
 // credential problem here. They are a BUDGET problem: containers/srt/egress/Dockerfile compiles
-// ffmpeg n8.1.1 and libsrt v1.5.5 FROM SOURCE (git clone + `./configure && make`) on every
+// ffmpeg n8.1.1 and libsrt v1.5.7 FROM SOURCE (git clone + `./configure && make`) on every
 // uncached run, which is a multi-minute-to-tens-of-minutes cold build — the wrong shape for a
 // fast per-push/per-PR JS-eval gate (this job's 10-minute timeout exists precisely so a hung
 // boot fails loud rather than burning a runner all day) and duplicates work deploy.yml's own
