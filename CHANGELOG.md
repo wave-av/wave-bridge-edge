@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The MoQ encoder container no longer stops on a malformed request. An invalid address
+  (`//`) ended the process before the secret was checked. Broken percent-encoding, a
+  `null` body and a client that left mid-body did the same.
+
 - `pr-agent` lane: fork-triggered `/` commands are now refused, and the AI
   call's budget fits inside its step. Three defects, one of them only visible
   once the first was fixed.

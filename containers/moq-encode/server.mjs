@@ -43,18 +43,42 @@ async function readJson(req) {
   }
   if (!chunks.length) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
     return {};
   }
 }
 
+/** The request path, or null when the client sent a target that is not a valid URL, such as "//". */
+function pathOf(req) {
+  try {
+    return new URL(req.url, 'http://container').pathname;
+  } catch {
+    return null;
+  }
+}
+
+/** Percent-decode one path segment, or null when its encoding is broken. */
+function decodeSegment(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 const wss = new WebSocketServer({ noServer: true });
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://container');
+async function handle(req, res) {
+  const pathname = pathOf(req);
+  if (pathname === null) {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'BAD_REQUEST', service: SERVICE }));
+    return;
+  }
 
-  if (url.pathname === '/health') {
+  if (pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, service: SERVICE }));
     return;
@@ -66,7 +90,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === '/start' && req.method === 'POST') {
+  if (pathname === '/start' && req.method === 'POST') {
     const body = await readJson(req);
     const org = typeof body.org === 'string' ? body.org : '';
     const meetingUuid = typeof body.meetingUuid === 'string' ? body.meetingUuid : '';
@@ -81,7 +105,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === '/stop' && req.method === 'POST') {
+  if (pathname === '/stop' && req.method === 'POST') {
     for (const meetingUuid of startedMeetings) defaultSession.stopMeeting(meetingUuid);
     const stopped = [...startedMeetings];
     startedMeetings.clear();
@@ -90,7 +114,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname.startsWith('/publish/') && req.method === 'GET') {
+  if (pathname.startsWith('/publish/') && req.method === 'GET') {
     // WS upgrade is handled in the 'upgrade' event below; a plain GET here (no Upgrade header) means the
     // client isn't actually opening a socket.
     res.writeHead(400, { 'content-type': 'application/json' });
@@ -100,11 +124,22 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND', service: SERVICE }));
+}
+
+// One broken request must never end the process: it carries every other participant's stream.
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (res.destroyed) return; // the client left, so nobody is waiting for an answer.
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'INTERNAL_ERROR', service: SERVICE }));
+  });
 });
 
 server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, 'http://container');
-  const match = url.pathname.match(/^\/publish\/([^/]+)$/);
+  // Node leaves this socket without an error handler, so a client that resets it would end the process.
+  socket.on('error', () => socket.destroy());
+  const match = (pathOf(req) ?? '').match(/^\/publish\/([^/]+)$/);
   if (!match) {
     socket.destroy();
     return;
@@ -116,8 +151,8 @@ server.on('upgrade', (req, socket, head) => {
     socket.destroy();
     return;
   }
-  const meetingUuid = decodeURIComponent(match[1]);
-  if (!SAFE_SEGMENT.test(meetingUuid)) {
+  const meetingUuid = decodeSegment(match[1]);
+  if (meetingUuid === null || !SAFE_SEGMENT.test(meetingUuid)) {
     socket.destroy();
     return;
   }
@@ -128,5 +163,5 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, () => {
-  process.stdout.write(JSON.stringify({ service: SERVICE, listen: PORT }) + '\n');
+  process.stdout.write(JSON.stringify({ service: SERVICE, listen: server.address().port }) + '\n');
 });
