@@ -20,10 +20,12 @@ export function stripRtpHeader(buf) {
 /**
  * Bind a UDP socket on `port` (127.0.0.1 by default) and call `onPacket(opusPayload)` for each RTP
  * datagram received, after stripping the RTP header. Short/malformed datagrams are dropped silently
- * (never throws into the caller). Returns the bound socket; call `.close()` to tear down.
+ * (never throws into the caller). `onError(error)` is called when the bind or the socket fails, for example
+ * because the port is taken. Returns the socket; call `.close()` to tear down.
  */
-export function listenRtp(port, onPacket, host = '127.0.0.1') {
+export function listenRtp(port, onPacket, onError, host = '127.0.0.1') {
   const sock = dgram.createSocket('udp4');
+  sock.on('error', onError);
   sock.on('message', (msg) => {
     const payload = stripRtpHeader(msg);
     if (payload && payload.length > 0) onPacket(payload);
