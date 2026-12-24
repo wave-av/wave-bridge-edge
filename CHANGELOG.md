@@ -14,8 +14,10 @@ All notable changes to this project are documented here. The format is based on
 
 - One broken stream in the MoQ encoder container no longer ends the others. An error in
   its ffmpeg, publisher or audio socket ended the whole server. Now only that stream stops,
-  and a new frame can start it again after two seconds. A client that leaves while its
-  publisher is starting no longer leaves that publisher running.
+  the reason is logged, and a new frame can start it again after two seconds. A client that
+  leaves while its publisher is starting no longer leaves that publisher running. A stream
+  whose encoder stops reading holds about 8 MB at most, and one participant's audio no longer
+  sends stray control packets into another's.
 
 - `pr-agent` lane: fork-triggered `/` commands are now refused, and the AI
   call's budget fits inside its step. Three defects, one of them only visible

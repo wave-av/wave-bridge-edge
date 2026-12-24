@@ -29,18 +29,36 @@ input.on('data', (d) => {
   for (; acc.length >= 8; acc = acc.subarray(8)) {
     const body = acc.subarray(0, 8);
     if (body.toString() === 'ENCSTOP!') { ${STOP_READING} }
-    if (port) { sock.send(Buffer.concat([Buffer.alloc(12), body]), port, '127.0.0.1'); continue; }
+    if (body.toString() === 'STALLED!') { stall(); return; }
+    if (port) {
+      sock.send(Buffer.concat([Buffer.alloc(12), body]), port, '127.0.0.1');
+      sock.send(Buffer.concat([Buffer.alloc(12), Buffer.from('CONTROL!')]), Number(port) + 1, '127.0.0.1'); // RTCP
+      continue;
+    }
     const head = Buffer.alloc(12);
     head.writeUInt32LE(8, 0);
     process.stdout.write(Buffer.concat([head, body]));
   }
 });
 input.on('end', () => sock?.close());
+// Stop reading until the file "go" exists, then count the bytes that were waiting.
+function stall() {
+  const fs = require('node:fs');
+  let bytes = 0;
+  input.removeAllListeners('data').pause();
+  const timer = setInterval(() => {
+    if (!fs.existsSync(__dirname + '/go')) return;
+    clearInterval(timer);
+    input.on('data', (d) => { bytes += d.length; fs.writeFileSync(__dirname + '/bytes', String(bytes)); }).resume();
+  }, 20);
+}
 `;
 const PUBLISHER = `${INPUT}
 const fs = require('node:fs');
 const track = process.argv.at(-1);
 fs.writeFileSync(__dirname + '/' + track + '.pid', String(process.pid));
+fs.appendFileSync(__dirname + '/' + track + '.starts', 'x');
+process.stderr.write('ws://relay/?access_token=hidden-token\\n');
 setTimeout(() => process.stderr.write('MOQ_STRAND_READY\\n'), track === 'v-slow' ? 700 : 0);
 let acc = Buffer.alloc(0);
 input.on('data', (d) => {
@@ -86,6 +104,7 @@ async function withServer(run) {
     };
     await run({
       dir, alive, delivered,
+      log: () => stderr,
       async connect(room) {
         const ws = new WebSocket(`ws://127.0.0.1:${listen}/publish/${room}`, { headers: { 'x-wave-internal': SECRET } });
         ws.on('error', () => {});
@@ -110,13 +129,14 @@ async function withServer(run) {
 }
 
 /** Break the stream "bad" while "good" sends 100 frames. All 100 must arrive, in order. */
-async function breakOne({ connect, until, delivered, health }, kind, body, before = () => {}) {
+async function breakOne({ dir, connect, until, delivered, health, log }, kind, body, before = () => {}) {
   const good = await connect('room-good');
   const want = Array.from({ length: 100 }, (_, i) => `F${String(i).padStart(7, '0')}`);
   good.send(frame('good', 'video', want[0]));
   await until('first good frame', () => delivered('v-good').length === 1);
   before();
   const bad = await connect('room-bad');
+  const began = Date.now();
   for (const f of want.slice(1)) {
     good.send(frame('good', 'video', f));
     if (bad.readyState === WebSocket.OPEN) bad.send(frame('bad', kind, body));
@@ -125,6 +145,11 @@ async function breakOne({ connect, until, delivered, health }, kind, body, befor
   await until('100 good frames', () => delivered('v-good').length >= 100);
   assert.deepEqual(delivered('v-good'), want);
   await health();
+  await until('the reason in the log', () => log().includes(`${kind} pipeline failed uid=bad: `));
+  assert.doesNotMatch(log(), /hidden-token/);
+  const starts = join(dir, `${kind === 'video' ? 'v' : 'a'}-bad.starts`);
+  const most = 1 + Math.ceil((Date.now() - began) / 2000);
+  if (existsSync(starts)) assert.ok(readFileSync(starts, 'utf8').length <= most, 'restarted without a pause');
   return bad;
 }
 
@@ -175,4 +200,31 @@ test('a client that leaves while its publisher starts leaves no publisher behind
   } finally {
     try { process.kill(pid, 'SIGKILL'); } catch { /* ended, as it should */ }
   }
+}));
+
+test('ffmpeg stalls: the server drops frames above 8 MB', () => withServer(async (s) => {
+  const ws = await s.connect('room-stall');
+  ws.send(frame('stall', 'video', 'STALLED!'));
+  await s.until('the publisher to start', () => existsSync(join(s.dir, 'v-stall.starts')));
+  await sleep(500);
+  for (let i = 0; i < 64; i++) ws.send(frame('stall', 'video', 'x'.repeat(1024 * 1024)));
+  ws.ping();
+  await once(ws, 'pong'); // the server has now seen all 64 MB.
+  writeFileSync(join(s.dir, 'go'), '');
+  const bytes = () => (existsSync(join(s.dir, 'bytes')) ? Number(readFileSync(join(s.dir, 'bytes'), 'utf8')) : 0);
+  await s.until('the held bytes', () => bytes() >= 8 * 1024 * 1024);
+  for (let last = 0; last !== bytes(); await sleep(1000)) last = bytes();
+  assert.ok(bytes() <= 10 * 1024 * 1024, `${bytes()} bytes were held`);
+  await s.health();
+}));
+
+test('two audio streams: neither gets packets from the other', () => withServer(async (s) => {
+  const ws = await s.connect('room-audio');
+  const send = () => { for (const uid of ['one', 'two']) ws.send(frame(uid, 'audio', `BODY-${uid}`)); };
+  const got = (uid) => s.delivered(`a-${uid}`);
+  send();
+  await s.until('both streams', () => got('one').length && got('two').length);
+  for (let i = 0; i < 20; i++) { send(); await sleep(10); }
+  await s.until('20 more each', () => got('one').length >= 21 && got('two').length >= 21);
+  for (const uid of ['one', 'two']) assert.deepEqual([...new Set(got(uid))], [`BODY-${uid}`]);
 }));

@@ -35,7 +35,15 @@ const waitReady = (proc, name, ms = 15000) =>
       }
     });
   });
-const tail = (s) => s.trim().split('\n').slice(-6).join(' | ') || '(no stderr)';
+/** The last lines a child wrote, for the log. The publisher's relay address can carry a token: mask it. */
+const tail = (s) => s.trim().split('\n').slice(-6).join(' | ')
+  .replace(/\b(access_token|join)=[^\s&"']+/g, '$1=***') || '(no stderr)';
+
+// A child that is alive but stops reading must not fill the server's memory. Above this, frames are dropped.
+const MAX_QUEUED = 8 * 1024 * 1024;
+function writeOrDrop(proc, bytes) {
+  if (proc.stdin && proc.stdin.writableLength < MAX_QUEUED) proc.stdin.write(bytes);
+}
 
 /** Frame one body onto a moq-strand pub child's stdin: [u32BE len][body] (moq-strand's own stdin contract). */
 function writeFramed(strandProc, body) {
@@ -43,17 +51,17 @@ function writeFramed(strandProc, body) {
   const out = Buffer.allocUnsafe(4 + buf.length);
   out.writeUInt32BE(buf.length, 0);
   buf.copy(out, 4);
-  strandProc.stdin?.write(out);
+  writeOrDrop(strandProc, out);
 }
 
 // Loopback RTP ports for the audio pipeline's ffmpeg->rtp.mjs hop, handed out in turn. If one is taken,
-// that pipeline fails and its restart gets the next port.
+// that pipeline fails and its restart gets the next one. Only even ports: ffmpeg sends RTCP to the port above.
 const RTP_PORT_BASE = 15000;
 const RTP_PORT_SPAN = 10000;
 let rtpPortCursor = 0;
 function allocRtpPort() {
   const port = RTP_PORT_BASE + (rtpPortCursor % RTP_PORT_SPAN);
-  rtpPortCursor++;
+  rtpPortCursor += 2;
   return port;
 }
 
@@ -131,7 +139,7 @@ async function startPipeline(kind, uid, ns, onEnd) {
 
   return {
     write(payload) {
-      ff.stdin?.write(payload);
+      writeOrDrop(ff, payload);
     },
     /** Let ffmpeg and then the publisher finish what they hold, then end them. */
     async stop() {
@@ -156,6 +164,7 @@ export function spawnParticipant(uid, ns, log) {
   function lane(kind) {
     let pipeline = null; // a promise while starting and running, null when a new frame may start one.
     let retryAt = 0;
+    let waiting = 0; // bytes held for a pipeline that is still starting.
     const ended = (e) => {
       pipeline = null;
       retryAt = Date.now() + RESTART_MS;
@@ -167,9 +176,15 @@ export function spawnParticipant(uid, ns, log) {
         if (!pipeline) {
           if (Date.now() < retryAt) return; // dropped, like any live frame that can't be encoded now.
           pipeline = startPipeline(kind, uid, ns, ended);
+          waiting = 0;
           pipeline.catch(ended);
         }
-        pipeline.then((p) => p.write(payload), () => {});
+        if (waiting >= MAX_QUEUED) return;
+        waiting += payload.length;
+        pipeline.then((p) => {
+          waiting -= payload.length;
+          p.write(payload);
+        }, () => {});
       },
       // Waits for a pipeline that is still starting, so that no process is left behind.
       stop: () => pipeline?.then((p) => p.stop(), () => {}),
