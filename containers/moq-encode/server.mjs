@@ -137,7 +137,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket, head) => {
-  // Node leaves this socket without an error handler, so a client that resets it would end the process.
+  // Node leaves this socket without an error handler, so an error on it could end the process.
   socket.on('error', () => socket.destroy());
   const match = (pathOf(req) ?? '').match(/^\/publish\/([^/]+)$/);
   if (!match) {
