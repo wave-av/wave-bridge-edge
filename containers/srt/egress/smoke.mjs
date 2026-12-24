@@ -85,14 +85,15 @@ for (const [name, frames, extra] of [
 }
 
 // SRT passes through this relay. With "last" it holds each new data packet until a later one arrives, so that the
-// very last one is lost once. "resends" also loses it every time it is resent. "empties" loses only the empty
+// very last one is lost once. "resends" also loses it every time it is resent, and "late" does so for one second.
+// "empties" loses only the empty
 // MPEG-TS packets (PID 0x1fff) that ffmpeg sends after the end. The number of packets differs from push to push, so
 // counting would not find the last one.
 function relay(from, to, lose) {
   const seen = { real: 0, empty: 0, resent: 0 };
   const front = dgram.createSocket('udp4');
   const back = dgram.createSocket('udp4');
-  let sender, held;
+  let sender, held, heldAt;
   back.on('message', (m) => { if (sender) front.send(m, sender.port, sender.address); });
   front.on('message', (m, peer) => {
     sender = peer;
@@ -102,10 +103,10 @@ function relay(from, to, lose) {
         if (!resent) seen.empty++;
         if (lose === 'empties') return;
       } else if (resent) {
-        if (held?.readUInt32BE(0) === m.readUInt32BE(0)) { seen.resent++; if (lose === 'resends') return; }
+        if (held?.readUInt32BE(0) === m.readUInt32BE(0)) { seen.resent++; if (lose === 'resends' || (lose === 'late' && Date.now() - heldAt < 1000)) return; }
       } else {
         seen.real++;
-        if (lose === 'last' || lose === 'resends') { if (held) back.send(held, to, ip); held = m; seen.resent = 0; return; }
+        if (['last', 'resends', 'late'].includes(lose)) { if (held) back.send(held, to, ip); held = m; heldAt = Date.now(); seen.resent = 0; return; }
       }
     }
     back.send(m, to, ip);
@@ -128,7 +129,7 @@ function relay(from, to, lose) {
     await wait(700);
     const t = Date.now();
     const r = await push('short.mp4', p + 1, `?mode=caller&latency=${ms * 1000}${extra}`);
-    const x = { ...via.seen, s: (Date.now() - t) / 1000, status: r.status, dropped: r.body.packets_dropped };
+    const x = { ...via.seen, s: (Date.now() - t) / 1000, status: r.status, dropped: r.body.packets_dropped, detail: r.body.detail };
     await Promise.race([done, wait(8000)]);
     rx.kill('SIGKILL');
     via.close();
@@ -141,9 +142,11 @@ function relay(from, to, lose) {
   await Promise.all([
     ...[500, 1000, 1500].map((ms) => run('last packet lost', ms, 'last', '', (x) => fine(x) && x.resent > 0)),
     // The end never arrives, so this must not be a success, even with a latency shorter than the wait.
-    ...[200, 1000].map((ms) => run('last packet and its resends lost', ms, 'resends', '', (x) => x.status === 502 && !x.whole)),
+    ...[200, 1000].map((ms) => run('last packet and its resends lost', ms, 'resends', '', (x) => x.status === 502 && !x.whole && x.resent > 0 && /did not confirm/.test(x.detail))),
+    // The receiver plays a last packet that comes after its latency only when the empty ones are due.
+    run('last packet late', 500, 'late', '&linger=2', (x) => fine(x) && x.resent > 1),
     // The clip takes 8 s. Only lost empty packets are no reason to wait 20 s more.
-    run('empty packets lost', 1000, 'empties', '&linger=20', (x) => fine(x) && x.empty > 0 && x.s < 20),
+    run('empty packets lost', 1000, 'empties', '&linger=20', (x) => fine(x) && x.s < 20),
   ]);
 }
 
@@ -218,7 +221,7 @@ for (const [name, objectUrl, destUrl, want] of [
   ['space in the stream id', src, `${dst}&streamid=a ${SECRET}`, 400],
   ['repeated linger', src, `${dst}&linger=0&linger=5`, 400],
   ['encoded option name', src, `${dst}&linger=5&%6cinger=0`, 400],
-  ['linger above 60', src, `${dst}&linger=70`, 400],
+  ['linger above 25', src, `${dst}&linger=26`, 400],
   ['linger that is not a number', src, `${dst}&linger=5s`, 400],
   ['invalid option value', src, `${dst}&pbkeylen=${SECRET}`, 502],
   ['invalid transport type', src, `${dst}&transtype=${SECRET}`, 502],

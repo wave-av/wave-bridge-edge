@@ -28,11 +28,14 @@ MoQ strand's outbound WebSocket.
   - `linger=5` is added unless `destUrl` sets its own.
   - `latency=1000000` (1,000 ms, ffmpeg reads microseconds) is added unless `destUrl` sets `latency`, `tsbpddelay`
     or `peerlatency`. SRT uses the higher of the two sides' values, so a receiver can ask for more.
-  - `linger` may be set once, from 0 to 60 seconds.
+  - `linger` may be set once, from 0 to 25 seconds.
   - After the last packet, the push waits up to `linger` seconds until the receiver has acknowledged the end, or
     answers 502. It then waits for the receiver's latency (at most 30 s). With `linger=0` the end is not checked.
   - During that wait, ffmpeg sends an empty MPEG-TS packet every 100 ms, because receivers normally report a lost
     packet only when a later one arrives. They ignore the empty ones.
+  - If the acknowledgement takes longer than the latency, the receiver may play the last packet only when the empty
+    ones are due. The push then stays open for the latency plus `linger` and about 1.5 s. This also happens
+    whenever the latency is shorter than the round trip.
   - If the receiver or the network stalls for more than about a second, packets can be lost and the push goes on.
     `packets_dropped` counts the ones the sender gave up on, or is `null` if that is unknown. Packets that the
     receiver discards are not counted.
