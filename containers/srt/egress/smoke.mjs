@@ -164,11 +164,11 @@ for (const [name, objectUrl, destUrl, want] of [
   check(name, res.status === want && !leaks(body), `http ${res.status}, ${JSON.stringify(body.detail ?? body.reason)}`);
 }
 
-// The sender adds 500 ms latency only when the caller sets none. Read the options that ffmpeg really got.
+// The sender adds 1,000 ms latency only when the caller sets none. Read the options that ffmpeg really got.
 for (const [name, query, want] of [
-  ['no options', '', '?latency=500000&linger=5'],
-  ['no latency', '?mode=caller', '?mode=caller&latency=500000&linger=5'],
-  ['only rcvlatency', '?rcvlatency=200000', '?rcvlatency=200000&latency=500000&linger=5'],
+  ['no options', '', '?latency=1000000&linger=5'],
+  ['no latency', '?mode=caller', '?mode=caller&latency=1000000&linger=5'],
+  ['only rcvlatency', '?rcvlatency=200000', '?rcvlatency=200000&latency=1000000&linger=5'],
   ...['latency', 'tsbpddelay', 'peerlatency'].map((o) => [`own ${o}`, `?${o}=200000`, `?${o}=200000&linger=5`]),
 ]) {
   const p = port++;

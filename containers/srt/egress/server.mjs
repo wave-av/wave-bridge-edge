@@ -8,7 +8,7 @@
 // ARMED (#53) — this server now opens a REAL `srt://` caller session and pushes frames. On an egress
 // request it spawns ffmpeg (built --enable-libsrt) to PULL the short-lived signed objectUrl (outbound
 // HTTPS GET) and push it to the customer's SRT listener:
-//   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=500000&linger=5
+//   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=1000000&linger=5
 // and returns a REAL receipt: { ok, bytes_sent, packets_dropped, ffmpeg_exit } (200 on exit 0, 502 on a
 // failed push or a source that broke off). If the ffmpeg binary is somehow absent (a mis-built image), it
 // FAIL-CLOSES to an honest 501 — never a fake success. `-c copy` remuxes when the
@@ -48,7 +48,7 @@ const FFMPEG = process.env.FFMPEG_BIN ?? '/usr/local/bin/ffmpeg';
 const MAX_BODY = 64 * 1024; // descriptor is tiny JSON; bound it so a request can't buffer unbounded.
 const LINGER_SECONDS = 5;
 // SRT resends lost packets only within this time. ffmpeg reads it in microseconds.
-const LATENCY_US = 500_000;
+const LATENCY_US = 1_000_000;
 // The ffmpeg options that set the latency of what we send. A caller who uses one has made a choice.
 // rcvlatency is not one of them: it only covers data coming back to us.
 const LATENCY_OPTIONS = ['latency', 'tsbpddelay', 'peerlatency'];
