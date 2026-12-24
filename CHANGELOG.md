@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- SRT egress uses 1,000 ms latency when `destUrl` sets none. SRT can then resend
+  more lost packets in time. Before, the receiver's own setting decided, 120 ms by default.
+  A receiver on that default shows the picture 880 ms later, and one set lower waits longer.
+
 ### Fixed
 
 - SRT egress sends recordings in real time. Before, it sent as fast as it could and

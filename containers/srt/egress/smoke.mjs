@@ -164,6 +164,28 @@ for (const [name, objectUrl, destUrl, want] of [
   check(name, res.status === want && !leaks(body), `http ${res.status}, ${JSON.stringify(body.detail ?? body.reason)}`);
 }
 
+// The sender adds 1,000 ms latency only when the caller sets none. Read the options that ffmpeg really got.
+for (const [name, query, want] of [
+  ['no options', '', '?latency=1000000&linger=5'],
+  ['no latency', '?mode=caller', '?mode=caller&latency=1000000&linger=5'],
+  ['only rcvlatency', '?rcvlatency=200000', '?rcvlatency=200000&latency=1000000&linger=5'],
+  ...['latency', 'tsbpddelay', 'peerlatency'].map((o) => [`own ${o}`, `?${o}=200000`, `?${o}=200000&linger=5`]),
+]) {
+  const p = port++;
+  const ctl = new AbortController();
+  const req = fetch('http://127.0.0.1:8080/egress', { method: 'POST', signal: ctl.signal, body: JSON.stringify({ target: 'srt', objectUrl: `https://${ip}:8443/hang.mp4`, destUrl: `srt://${ip}:${p}${query}` }) }).catch(() => {});
+  let got = '';
+  for (let i = 0; i < 40 && !got; i++) {
+    await wait(50);
+    for (const pid of fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
+      try { got ||= fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').find((x) => x.startsWith(`srt://${ip}:${p}`)) ?? ''; } catch { /* the process ended */ }
+    }
+  }
+  ctl.abort();
+  await req;
+  check(`latency default, ${name}`, got === `srt://${ip}:${p}${want}`, got || 'no sender seen');
+}
+
 // The push must stop when the client goes away.
 {
   const senders = () => fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).filter((p) => {
