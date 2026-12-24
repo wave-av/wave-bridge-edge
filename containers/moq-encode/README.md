@@ -56,6 +56,8 @@ Every recovered Opus/VP8 unit is then framed `[u32BE len][body]` onto the corres
   uid is dropped in `session.mjs`, never reaches `participant.mjs`.
 - `decodeMoqFrame` returns `null` rather than throwing on any malformed input (validate-untrusted-input,
   fail-closed on the parse — a single bad frame can't crash the session).
+- A failure in one participant's ffmpeg, publisher or audio socket ends only that pipeline. A new frame can
+  start it again after two seconds.
 - `x-wave-internal` is required (fail-closed) whenever `WAVE_INTERNAL_SECRET` is provisioned, on both the
   HTTP routes and the WS upgrade.
 
