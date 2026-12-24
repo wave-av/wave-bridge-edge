@@ -8,8 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- SRT egress uses 500 ms latency when `destUrl` sets none (was libsrt's 120 ms). SRT can
-  then resend more lost packets in time. The picture arrives up to 380 ms later.
+- SRT egress uses 500 ms latency when `destUrl` sets none. SRT can then resend
+  more lost packets in time. Before, the receiver's own setting decided, 120 ms by default.
+  A receiver on that default shows the picture 380 ms later, and one set lower waits longer.
 
 ### Fixed
 

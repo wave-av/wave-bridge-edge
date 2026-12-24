@@ -49,8 +49,9 @@ const MAX_BODY = 64 * 1024; // descriptor is tiny JSON; bound it so a request ca
 const LINGER_SECONDS = 5;
 // SRT resends lost packets only within this time. ffmpeg reads it in microseconds.
 const LATENCY_US = 500_000;
-// Every ffmpeg option that sets a latency. A caller who uses one of them has made a choice.
-const LATENCY_OPTIONS = ['latency', 'tsbpddelay', 'rcvlatency', 'peerlatency'];
+// The ffmpeg options that set the latency of what we send. A caller who uses one has made a choice.
+// rcvlatency is not one of them: it only covers data coming back to us.
+const LATENCY_OPTIONS = ['latency', 'tsbpddelay', 'peerlatency'];
 const MAX_LINGER_SECONDS = 60;
 
 /** A positive duration from the environment that setTimeout can hold, else the default. */

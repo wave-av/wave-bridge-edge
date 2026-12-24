@@ -168,7 +168,8 @@ for (const [name, objectUrl, destUrl, want] of [
 for (const [name, query, want] of [
   ['no options', '', '?latency=500000&linger=5'],
   ['no latency', '?mode=caller', '?mode=caller&latency=500000&linger=5'],
-  ...['latency', 'tsbpddelay', 'rcvlatency', 'peerlatency'].map((o) => [`own ${o}`, `?${o}=200000`, `?${o}=200000&linger=5`]),
+  ['only rcvlatency', '?rcvlatency=200000', '?rcvlatency=200000&latency=500000&linger=5'],
+  ...['latency', 'tsbpddelay', 'peerlatency'].map((o) => [`own ${o}`, `?${o}=200000`, `?${o}=200000&linger=5`]),
 ]) {
   const p = port++;
   const ctl = new AbortController();
