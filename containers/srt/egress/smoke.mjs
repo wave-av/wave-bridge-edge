@@ -6,6 +6,7 @@
 //   docker run --rm --user 0 -v "$PWD/containers/srt/egress:/t:ro" --entrypoint bash wave-srt-egress:smoke /t/smoke.sh
 import https from 'node:https';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import os from 'node:os';
 import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -53,7 +54,7 @@ https.createServer({ key: fs.readFileSync(`${dir}/key.pem`), cert: fs.readFileSy
   fs.createReadStream(file, { start, end }).pipe(res);
 }).listen(8443);
 
-const srv = spawn('node', [server], { env: { ...process.env, PORT: '8080', SRT_STALL_TIMEOUT_MS: '4000' }, stdio: 'ignore' });
+const srv = spawn('node', [server], { env: { ...process.env, PORT: '8080', SRT_STALL_TIMEOUT_MS: '5000' }, stdio: 'ignore' });
 await wait(1000);
 
 async function push(file, port, extra = '') {
@@ -81,6 +82,84 @@ for (const [name, frames, extra] of [
   const video = packets(out, 'v'), audio = packets(out, 'a'), wantAudio = packets(`${dir}/${name}.mp4`, 'a');
   check(`${name} clip, options "${extra}"`, r.status === 200 && video === frames && wantAudio > 0 && audio === wantAudio && r.body.packets_dropped === 0,
     `http ${r.status}, ${video} of ${frames} frames, ${audio} of ${wantAudio} audio packets, ${r.body.packets_dropped} dropped`);
+}
+
+// SRT passes through this relay. With "last" it holds each new data packet until a later one arrives, so that the
+// very last one is lost once. "resends" also loses it every time it is resent, and "late" does so for one second.
+// A number loses that packet once and delays everything by 50 ms each way. "empties" loses only the empty
+// MPEG-TS packets (PID 0x1fff) that ffmpeg sends after the end. The number of packets differs from push to push, so
+// counting would not find the last one.
+function relay(from, to, lose) {
+  const seen = { real: 0, empty: 0, resent: 0 };
+  const front = dgram.createSocket('udp4');
+  const back = dgram.createSocket('udp4');
+  let sender, held, heldAt;
+  const later = (send) => { if (typeof lose === 'number') setTimeout(send, 50); else send(); };
+  let open = true;
+  back.on('message', (m) => later(() => { if (sender && open) front.send(m, sender.port, sender.address); }));
+  front.on('message', (m, peer) => {
+    sender = peer;
+    if (m.length > 16 && !(m[0] & 0x80)) {
+      const resent = m[4] & 0x04;
+      if (m.length === 16 + 188 && m[17] === 0x1f && m[18] === 0xff) {
+        if (!resent) seen.empty++;
+        if (lose === 'empties') return;
+      } else if (resent) {
+        if (held?.readUInt32BE(0) === m.readUInt32BE(0)) { seen.resent++; if (lose === 'resends' || (lose === 'late' && Date.now() - heldAt < 1000)) return; }
+      } else {
+        seen.real++;
+        if (seen.real === lose) { held = m; return; }
+        if (['last', 'resends', 'late'].includes(lose)) { if (held) back.send(held, to, ip); held = m; heldAt = Date.now(); seen.resent = 0; return; }
+      }
+    }
+    later(() => { if (open) back.send(m, to, ip); });
+  });
+  front.on('error', () => {});
+  back.on('error', () => {});
+  front.bind(from, ip);
+  return { seen, close: () => { open = false; front.close(); back.close(); } };
+}
+
+// libsrt alone does not resend the very last packet if it is lost.
+{
+  const wantAudio = packets(`${dir}/short.mp4`, 'a');
+  // One picture per second and no sound, each in one packet: the receiver is done with everything else long before the last packet.
+  const slow = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:size=320x180:rate=1', '-frames:v', '6',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', `${dir}/slow.mp4`], { encoding: 'utf8' });
+  if (slow.status !== 0) throw new Error(slow.stderr);
+  const run = async (name, ms, lose, extra, good, file = 'short') => {
+    const p = port; port += 2;
+    const out = `${dir}/last${p}.ts`;
+    const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&latency=${ms * 1000}`, '-c', 'copy', out], { stdio: 'ignore' });
+    const done = new Promise((r) => rx.on('close', r));
+    const via = relay(p + 1, p, lose);
+    await wait(700);
+    const t = Date.now();
+    const r = await push(`${file}.mp4`, p + 1, `?mode=caller&latency=${ms * 1000}${extra}`);
+    const x = { ...via.seen, s: (Date.now() - t) / 1000, status: r.status, dropped: r.body.packets_dropped, detail: r.body.detail };
+    await Promise.race([done, wait(8000)]);
+    rx.kill('SIGKILL');
+    via.close();
+    x.whole = file === 'slow' ? packets(out, 'v') === 6 : packets(out, 'v') === 200 && packets(out, 'a') === wantAudio;
+    check(`${name}, ${ms} ms latency`, good(x),
+      `http ${x.status}, ${x.real} real packets, ${x.whole ? 'whole' : 'not whole'}, ${x.dropped} dropped, last packet resent ${x.resent} times, ${x.empty} empty, ${x.s} s, detail ${JSON.stringify(r.body.detail)}`);
+    return x.real;
+  };
+  const fine = (x) => x.status === 200 && x.whole && x.dropped === 0;
+  const [, slowPackets] = await Promise.all([
+    run('relay without loss', 1000, '', '', fine),
+    run('slow silent clip without loss', 1000, '', '&linger=2', fine, 'slow'),
+  ]);
+  await Promise.all([
+    ...[500, 1000, 1500].map((ms) => run('last packet lost', ms, 'last', '', (x) => fine(x) && x.resent > 0)),
+    // The end never arrives, so this must not be a success, even with a latency shorter than the wait.
+    ...[200, 1000].map((ms) => run('last packet and its resends lost', ms, 'resends', '', (x) => x.status === 502 && !x.whole && x.resent > 0 && /did not confirm/.test(x.detail))),
+    // The receiver plays a last packet that comes after its latency only when the empty ones are due.
+    run('last packet late', 500, 'late', '&linger=2', (x) => fine(x) && x.resent > 1),
+    run('last picture of a slow silent clip lost', 1000, slowPackets, '&linger=2', (x) => fine(x) && x.real === slowPackets && x.resent > 0, 'slow'),
+    // The clip takes 8 s. Only lost empty packets are no reason to wait 20 s more.
+    run('empty packets lost', 1000, 'empties', '&linger=20', (x) => fine(x) && x.s < 20),
+  ]);
 }
 
 // Freeze the receiver once it has about five of the eight seconds.
@@ -154,7 +233,7 @@ for (const [name, objectUrl, destUrl, want] of [
   ['space in the stream id', src, `${dst}&streamid=a ${SECRET}`, 400],
   ['repeated linger', src, `${dst}&linger=0&linger=5`, 400],
   ['encoded option name', src, `${dst}&linger=5&%6cinger=0`, 400],
-  ['linger above 60', src, `${dst}&linger=70`, 400],
+  ['linger above 25', src, `${dst}&linger=26`, 400],
   ['linger that is not a number', src, `${dst}&linger=5s`, 400],
   ['invalid option value', src, `${dst}&pbkeylen=${SECRET}`, 502],
   ['invalid transport type', src, `${dst}&transtype=${SECRET}`, 502],

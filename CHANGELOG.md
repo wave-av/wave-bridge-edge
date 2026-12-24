@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format is based on
   sender gave up on. A source that breaks off midway now fails the push. Failed pushes
   return a fixed reason instead of ffmpeg's text, and closing the request stops the push.
 
+- SRT egress no longer fails a push because its very last packet was lost once. libsrt does not
+  resend that one by itself, so ffmpeg now sends empty MPEG-TS packets after it while it waits
+  for the receiver's acknowledgement. A push that fails because the end was not confirmed now
+  ends after `linger` seconds. Before, it took about twice as long. If part of the
+  end had to be resent, the push stays open longer, so that the receiver can still play it. `linger` may now be at most 25 (was 60).
+
 - SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
   CVE-2026-55869. The ingress image also installs `tcl`, without which its
   build failed at `./configure`. (#236)
