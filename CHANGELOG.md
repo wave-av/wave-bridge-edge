@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- The MoQ encoder container uses ws 8.23.4 (was 8.21.1), which fixes a memory exhaustion
+  flaw in the WebSocket server. Development tools get fixed versions of vite, undici, ws,
+  sharp, postcss, source-map-js and vitest. `overrides` in `package.json` sets undici, ws
+  and sharp, because miniflare pins vulnerable versions. The deployed worker is unchanged.
+
 ### Fixed
 
 - `pr-agent` lane: fork-triggered `/` commands are now refused, and the AI
