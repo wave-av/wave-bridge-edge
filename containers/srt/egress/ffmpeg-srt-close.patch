@@ -10,7 +10,7 @@ diff --git a/libavformat/libsrt.c b/libavformat/libsrt.c
 index c1d93b2..bb5b4db 100644
 --- a/libavformat/libsrt.c
 +++ b/libavformat/libsrt.c
-@@ -608,16 +608,126 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
+@@ -608,16 +608,130 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
      return ret;
  }
  
@@ -39,16 +39,19 @@ index c1d93b2..bb5b4db 100644
 + * marked as due one second after the wait. Keep linger below 29, because SRT's timestamps start over every 71
 + * minutes and receivers prepare for that only 30 seconds ahead.
 + *
-+ * If the last packet arrives too late, the receiver has already gone to sleep until the empty ones are due, and
-+ * hands it over only then. *hold_until is set to that time, or to 0 if the packet was in time. */
++ * If the last packet is resent or slow, the receiver may already sleep until the empty ones are due, and hands
++ * it over only then. *hold_until is set to that time, or to 0 if nothing was resent and the answer came soon. */
 +static int libsrt_drain(URLContext *h, int64_t *hold_until)
 +{
 +    SRTContext *s = h->priv_data;
 +    uint8_t empty[188] = { 0x47, 0x1f, 0xff, 0x10 };
 +    int64_t start = av_gettime_relative(), now = start, next = start, end = start + s->linger * 1000000LL;
 +    int64_t due = srt_time_now() + (s->linger + 1) * 1000000LL;
-+    int left, len, nb_empty = 0, never = -1, latency = 0;
++    int left, len, nb_empty = 0, never = -1, latency = 0, resent = -1;
++    SRT_TRACEBSTATS stats;
 +
++    if (srt_bistats(s->fd, &stats, 0, 1) >= 0)
++        resent = stats.pktRetransTotal;
 +    memset(empty + 4, 0xff, sizeof(empty) - 4);
 +    while (1) {
 +        len = sizeof(left);
@@ -81,7 +84,8 @@ index c1d93b2..bb5b4db 100644
 +
 +    len = sizeof(latency);
 +    srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len); /* 0 if it fails, so that the hold notices. */
-+    if (nb_empty && av_gettime_relative() - start + 100000 > latency * 1000LL)
++    if (nb_empty && (srt_bistats(s->fd, &stats, 0, 1) < 0 || stats.pktRetransTotal != resent ||
++                     av_gettime_relative() - start + 100000 > latency * 1000LL))
 +        *hold_until = end + 1500000 + latency * 1000LL;
 +    return 0;
 +}
