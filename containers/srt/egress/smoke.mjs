@@ -6,6 +6,7 @@
 //   docker run --rm --user 0 -v "$PWD/containers/srt/egress:/t:ro" --entrypoint bash wave-srt-egress:smoke /t/smoke.sh
 import https from 'node:https';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import os from 'node:os';
 import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -81,6 +82,57 @@ for (const [name, frames, extra] of [
   const video = packets(out, 'v'), audio = packets(out, 'a'), wantAudio = packets(`${dir}/${name}.mp4`, 'a');
   check(`${name} clip, options "${extra}"`, r.status === 200 && video === frames && wantAudio > 0 && audio === wantAudio && r.body.packets_dropped === 0,
     `http ${r.status}, ${video} of ${frames} frames, ${audio} of ${wantAudio} audio packets, ${r.body.packets_dropped} dropped`);
+}
+
+// SRT passes through this relay. With loseLast it holds each new data packet until a later one arrives, so that the
+// very last one is lost. Resent packets pass. So do the empty MPEG-TS packets (PID 0x1fff) that ffmpeg sends after
+// the end, but they release nothing. The number of packets differs from push to push, so counting would not do.
+function relay(from, to, loseLast) {
+  const seen = { real: 0, empty: 0, resent: 0, held: 0 };
+  const front = dgram.createSocket('udp4');
+  const back = dgram.createSocket('udp4');
+  let sender, held;
+  back.on('message', (m) => { if (sender) front.send(m, sender.port, sender.address); });
+  front.on('message', (m, peer) => {
+    sender = peer;
+    if (m.length > 16 && !(m[0] & 0x80)) {
+      const seq = m.readUInt32BE(0);
+      if (m[4] & 0x04) { if (held && held.readUInt32BE(0) === seq) seen.resent++; }
+      else if (m.length === 16 + 188 && m[17] === 0x1f && m[18] === 0xff) seen.empty++;
+      else {
+        seen.real++;
+        if (loseLast) { if (held) back.send(held, to, ip); held = m; seen.held = 1; seen.resent = 0; return; }
+      }
+    }
+    back.send(m, to, ip);
+  });
+  front.on('error', () => {});
+  back.on('error', () => {});
+  front.bind(from, ip);
+  return { seen, close: () => { front.close(); back.close(); } };
+}
+
+// libsrt alone does not resend the very last packet if it is lost.
+{
+  const wantAudio = packets(`${dir}/short.mp4`, 'a');
+  const run = async (ms, loseLast) => {
+    const p = port; port += 2;
+    const out = `${dir}/last${p}.ts`;
+    const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&latency=${ms * 1000}`, '-c', 'copy', out], { stdio: 'ignore' });
+    const done = new Promise((r) => rx.on('close', r));
+    const via = relay(p + 1, p, loseLast);
+    await wait(700);
+    const r = await push('short.mp4', p + 1, `?mode=caller&latency=${ms * 1000}`);
+    await Promise.race([done, wait(8000)]);
+    rx.kill('SIGKILL');
+    via.close();
+    const video = packets(out, 'v'), audio = packets(out, 'a'), s = via.seen;
+    check(loseLast ? `last packet lost, ${ms} ms latency` : 'relay without loss',
+      r.status === 200 && video === 200 && audio === wantAudio && r.body.packets_dropped === 0 && s.held === (loseLast ? 1 : 0) && (!loseLast || s.resent > 0),
+      `http ${r.status}, ${video} of 200 frames, ${audio} of ${wantAudio} audio packets, ${s.real} real packets, last one lost ${s.held} and resent ${s.resent} times, ${s.empty} empty, detail ${JSON.stringify(r.body.detail)}`);
+  };
+  await run(1000, false);
+  await Promise.all([500, 1000, 1500].map((ms) => run(ms, true)));
 }
 
 // Freeze the receiver once it has about five of the eight seconds.

@@ -2,13 +2,15 @@ Send the end of a stream before closing an SRT output.
 
 For ffmpeg n9.0. Without it, ffmpeg closes a non-blocking SRT socket while packets are still queued, and
 libsrt 1.5.7 then drops them: CSndQueue::worker no longer finds the closed socket.
+libsrt also never resends the very last packet if it is lost, because no later packet reveals the gap. So
+empty MPEG-TS packets follow it until the receiver has acknowledged everything real.
 It also logs how many packets libsrt gave up on because they were too late.
 
 diff --git a/libavformat/libsrt.c b/libavformat/libsrt.c
 index c1d93b2..bb5b4db 100644
 --- a/libavformat/libsrt.c
 +++ b/libavformat/libsrt.c
-@@ -608,16 +608,86 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
+@@ -608,16 +608,100 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
      return ret;
  }
  
@@ -27,30 +29,44 @@ index c1d93b2..bb5b4db 100644
 +/* Wait until the peer has acknowledged what is still queued.
 + *
 + * SRTO_LINGER does not do this for the non-blocking sockets used here: srt_close() returns at once and
-+ * libsrt then no longer sends what is still queued. The wait lasts at most s->linger seconds. */
++ * libsrt then no longer sends what is still queued. The wait lasts at most s->linger seconds.
++ *
++ * A lost packet is resent when a later one reaches the peer. Nothing follows the last one, so send empty
++ * MPEG-TS packets, which receivers ignore, until only those are left. Packets are acknowledged in order.
++ * This assumes that the stream is MPEG-TS. */
 +static int libsrt_drain(URLContext *h)
 +{
 +    SRTContext *s = h->priv_data;
-+    int64_t end;
-+    int left, len;
++    uint8_t empty[188] = { 0x47, 0x1f, 0xff, 0x10 };
++    int64_t now = av_gettime_relative(), next = now, end = now + s->linger * 1000000LL;
++    int left, len, nb_empty = 0, never = -1;
 +
-+    end = av_gettime_relative() + s->linger * 1000000LL;
++    memset(empty + 4, 0xff, sizeof(empty) - 4);
++    /* Sending can make libsrt give up on late packets and count them as acknowledged. Not here. */
++    if (srt_setsockopt(s->fd, 0, SRTO_SNDDROPDELAY, &never, sizeof(never)) < 0)
++        return AVERROR(EIO);
 +    while (1) {
 +        len = sizeof(left);
 +        if (srt_getsockopt(s->fd, 0, SRTO_SNDDATA, &left, &len) < 0)
 +            return AVERROR(EIO);
-+        if (!left)
++        if (left <= nb_empty)
 +            break;
 +        if (srt_getsockstate(s->fd) != SRTS_CONNECTED) {
 +            av_log(h, AV_LOG_ERROR, "The connection ended before the peer acknowledged everything\n");
 +            return AVERROR(EIO);
 +        }
-+        if (av_gettime_relative() >= end) {
++        now = av_gettime_relative();
++        if (now >= end) {
 +            av_log(h, AV_LOG_ERROR, "The peer did not acknowledge the last packets\n");
 +            return AVERROR(ETIMEDOUT);
 +        }
 +        if (ff_check_interrupt(&h->interrupt_callback))
 +            return AVERROR_EXIT;
++        if (now >= next) {
++            if (srt_sendmsg(s->fd, empty, sizeof(empty), -1, 1) > 0)
++                nb_empty++;
++            next = now + 100000;
++        }
 +        av_usleep(5000);
 +    }
 +    return 0;

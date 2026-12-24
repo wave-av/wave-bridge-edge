@@ -31,6 +31,8 @@ MoQ strand's outbound WebSocket.
   - `linger` may be set once, from 0 to 60 seconds.
   - After the last packet, the push waits up to `linger` seconds until the receiver has acknowledged the end, or
     answers 502. It then waits for the receiver's latency (at most 30 s). With `linger=0` the end is not checked.
+  - During that wait, ffmpeg sends an empty MPEG-TS packet every 100 ms, because SRT resends a lost packet only
+    when a later one arrives. Receivers ignore empty packets.
   - If the receiver or the network stalls for more than about a second, packets can be lost and the push goes on.
     `packets_dropped` counts the ones the sender gave up on, or is `null` if that is unknown. Packets that the
     receiver discards are not counted.
