@@ -28,7 +28,7 @@ Replace the scaffold control-plane image with the real sender. Layer ffmpeg n9.0
 `containers/ffmpeg/Dockerfile`) + libsrt v1.5.7 (mirror `containers/srt/Dockerfile`'s multi-stage build)
 into `containers/srt/egress/Dockerfile`, so the container can run:
 ```
-ffmpeg -re -i "<objectUrl>" -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=200000&linger=5"
+ffmpeg -re -i "<objectUrl>" -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=500000&linger=5"
 ```
 `-c copy` when the recording codecs already match SRT/MPEG-TS (H.264/AAC); transcode otherwise. Build
 LOCALLY first to smoke the sender against a local `ffplay` listener — do NOT push yet.

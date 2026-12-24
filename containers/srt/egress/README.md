@@ -19,13 +19,15 @@ MoQ strand's outbound WebSocket.
   `stage:"armed"` once the ffmpeg sender is present. A `POST` (the Worker forwards `/srt` here verbatim)
   carrying `{ objectUrl, destUrl, target:"srt", org, sessionId }` spawns:
   ```
-  ffmpeg -re -i <objectUrl> -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=200000&linger=5"
+  ffmpeg -re -i <objectUrl> -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=500000&linger=5"
   ```
   and returns a real receipt `{ ok, bytes_sent, packets_dropped, ffmpeg_exit }`. The status is 200 when ffmpeg
   exits 0 and the source was read to its end, otherwise 502.
   **No fabrication:** if the ffmpeg binary is missing it fail-closes to an honest `501`.
   - The push runs in real time, so the request stays open for as long as the recording lasts.
-  - `linger=5` is added unless `destUrl` sets its own. ffmpeg reads `latency` in microseconds.
+  - `linger=5` is added unless `destUrl` sets its own.
+  - `latency=500000` (500 ms, ffmpeg reads microseconds) is added unless `destUrl` sets `latency`, `tsbpddelay`,
+    `rcvlatency` or `peerlatency`. SRT uses the higher of the two sides' values, so a receiver can ask for more.
   - `linger` may be set once, from 0 to 60 seconds.
   - After the last packet, the push waits up to `linger` seconds until the receiver has acknowledged the end, or
     answers 502. It then waits for the receiver's latency (at most 30 s). With `linger=0` the end is not checked.
