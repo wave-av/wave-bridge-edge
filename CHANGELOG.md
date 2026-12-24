@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format is based on
   its ffmpeg, publisher or audio socket ended the whole server. Now only that stream stops,
   the reason is logged, and a new frame can start it again after two seconds. A client that
   leaves while its publisher is starting no longer leaves that publisher running. A stream
-  whose encoder stops reading holds about 8 MB at most, and one participant's audio no longer
+  whose encoder stops reading keeps about 8 MB of media waiting at most, and one participant's audio no longer
   sends stray control packets into another's.
 
 - `pr-agent` lane: fork-triggered `/` commands are now refused, and the AI

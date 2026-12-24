@@ -35,9 +35,14 @@ const waitReady = (proc, name, ms = 15000) =>
       }
     });
   });
-/** The last lines a child wrote, for the log. The publisher's relay address can carry a token: mask it. */
-const tail = (s) => s.trim().split('\n').slice(-6).join(' | ')
-  .replace(/\b(access_token|join)=[^\s&"']+/g, '$1=***') || '(no stderr)';
+// The publisher can print its relay token, in an address or an error message, and its output is logged.
+// Mask the configured token as written, trimmed and URL-encoded, and any token in an address.
+const TOKEN = process.env.WAVE_MOQ_TOKEN ?? '';
+const TOKEN_FORMS = [...new Set([TOKEN, TOKEN.trim(), encodeURIComponent(TOKEN)])].filter(Boolean);
+const maskToken = (s) => TOKEN_FORMS.reduce((out, form) => out.replaceAll(form, '***'), s);
+/** The last lines a child wrote, for the log. */
+const tail = (s) => maskToken(s).replace(/\b(access_token|join)=[^\s&"']+/g, '$1=***')
+  .trim().split('\n').slice(-6).join(' | ') || '(no stderr)';
 
 // A child that is alive but stops reading must not fill the server's memory. Above this, frames are dropped.
 const MAX_QUEUED = 8 * 1024 * 1024;
@@ -102,7 +107,8 @@ async function startPipeline(kind, uid, ns, onEnd) {
     proc.on('exit', (code, signal) => broke(`ended (${signal ?? `code ${code}`})`));
     // The pipes are missing when the process had no file handles left. 'error' above reports that case.
     for (const pipe of [proc.stdin, proc.stdout, proc.stderr]) pipe?.on('error', (e) => broke(e.message));
-    proc.stderr?.on('data', (d) => { err = (err + d).slice(-8192); });
+    // Mask the token before cutting, so that no half of it is left. An address may still be incomplete here.
+    proc.stderr?.on('data', (d) => { err = maskToken(err + d).slice(-8192); });
     return proc;
   };
 

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 
 const SECRET = 'local-test-only';
+const TOKEN = 'hidden-one\nhidden-two\n'; // a line break, as after a bad paste, makes Node print it in an error.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Every payload is 8 bytes. ENCSTOP! makes ffmpeg stop reading, PUBSTOP! does the same to the publisher.
@@ -58,8 +59,10 @@ const fs = require('node:fs');
 const track = process.argv.at(-1);
 fs.writeFileSync(__dirname + '/' + track + '.pid', String(process.pid));
 fs.appendFileSync(__dirname + '/' + track + '.starts', 'x');
-process.stderr.write('ws://relay/?access_token=hidden-token\\n');
-setTimeout(() => process.stderr.write('MOQ_STRAND_READY\\n'), track === 'v-slow' ? 700 : 0);
+const token = process.env.WAVE_MOQ_TOKEN;
+process.stderr.write('"Bearer ' + token.trim() + '" is an invalid header value\\n');
+process.stderr.write('ws://relay/?access_token=' + encodeURIComponent(token) + '&join=in-two-');
+setTimeout(() => process.stderr.write('hidden-parts\\nMOQ_STRAND_READY\\n'), track === 'v-slow' ? 700 : 20);
 let acc = Buffer.alloc(0);
 input.on('data', (d) => {
   acc = Buffer.concat([acc, d]);
@@ -92,7 +95,7 @@ async function withServer(run) {
   program('ffmpeg', FFMPEG);
   program('node', PUBLISHER);
   const srv = spawn(process.execPath, [fileURLToPath(new URL('server.mjs', import.meta.url))],
-    { env: { PATH: dir, PORT: '0', WAVE_INTERNAL_SECRET: SECRET }, stdio: ['ignore', 'pipe', 'pipe'] });
+    { env: { PATH: dir, PORT: '0', WAVE_INTERNAL_SECRET: SECRET, WAVE_MOQ_TOKEN: TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   srv.stderr.on('data', (b) => { stderr += b; });
   try {
@@ -146,7 +149,7 @@ async function breakOne({ dir, connect, until, delivered, health, log }, kind, b
   assert.deepEqual(delivered('v-good'), want);
   await health();
   await until('the reason in the log', () => log().includes(`${kind} pipeline failed uid=bad: `));
-  assert.doesNotMatch(log(), /hidden-token/);
+  assert.doesNotMatch(log(), /hidden-/);
   const starts = join(dir, `${kind === 'video' ? 'v' : 'a'}-bad.starts`);
   const most = 1 + Math.ceil((Date.now() - began) / 2000);
   if (existsSync(starts)) assert.ok(readFileSync(starts, 'utf8').length <= most, 'restarted without a pause');
