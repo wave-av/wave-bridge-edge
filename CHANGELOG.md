@@ -12,6 +12,27 @@ All notable changes to this project are documented here. The format is based on
   more lost packets in time. Before, the receiver's own setting decided, 120 ms by default.
   A receiver on that default shows the picture 880 ms later, and one set lower waits longer.
 
+### Security
+
+- The MoQ, MoQ encoder and SRT egress containers use Node.js 24.24.0, pinned by checksum. Before,
+  they used the newest 24 release at build time, so an old build can lack the fix for
+  CVE-2026-111497 (Node.js 24.22.1 or newer has it).
+- The NDI, SRT, OMT and FFmpeg containers no longer run as root. The NDI container keeps its
+  library in `/opt/ndi` and now has the `curl` that its start script calls. To write to a folder
+  mounted into the FFmpeg container, pass `--user`.
+- The MoQ encoder container uses ws 8.23.4 (was 8.21.1), which fixes a memory exhaustion
+  flaw in the WebSocket server. Development tools get fixed versions of vite, undici, ws,
+  sharp, postcss, source-map-js and vitest. The deployed worker is unchanged.
+- wrangler 4.177.0, esbuild 0.28.2 and zod 4.6.6 fix the last known weaknesses in the
+  development tools. The Worker tests use @cloudflare/vitest-plugin 1.13.2, the renamed
+  successor of @cloudflare/vitest-pool-workers. `wrangler dev` and the tests no longer build the
+  container images. `npx wrangler dev --enable-containers` still does.
+- The four Go adapters need Go 1.26.11 or newer, for its security fixes.
+- `/soak?out=` in the MoQ container takes a plain file name and writes only to `wave-soak` in
+  the temporary folder. Before, it wrote to any path. The public worker never calls `/soak`.
+  `SOAK_OUT`, which the operator sets, still takes any path.
+- A malformed address, such as `GET //`, no longer ends the MoQ container's server. It answers 400.
+
 ### Fixed
 
 - SRT egress sends recordings in real time. Before, it sent as fast as it could and

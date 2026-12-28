@@ -61,6 +61,12 @@ WAVE_MOQ_GATEWAY = "https://api.wave.online"
 # back so CI's post-deploy verify step can prove the live worker is running THIS commit.
 GIT_SHA = "unset"
 
+# Local development and tests only; a deploy ignores this. The Worker tests would otherwise build every
+# image below, FFmpeg included, before the first test. To run the containers locally, use
+# `npx wrangler dev --enable-containers`.
+[dev]
+enable_containers = false
+
 # MoQ container binding — LIVE (WB-6 / E4). The one strand that genuinely runs hosted: CF Containers
 # have no public UDP ingress, but the MoQ strand reaches the relay over an OUTBOUND WebSocket, which
 # works from inside a container. The image (containers/moq) runs the PROVEN strand verbatim and

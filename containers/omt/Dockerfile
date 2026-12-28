@@ -53,4 +53,6 @@ COPY --from=dotnet-builder /usr/local/lib/libomtnet/ /usr/local/lib/libomtnet/
 COPY --from=go-builder /usr/local/bin/wave-omt-bridge /usr/local/bin/
 RUN ldconfig
 EXPOSE 8080/tcp
+# The .NET base image brings this user.
+USER app
 ENTRYPOINT ["/usr/local/bin/wave-omt-bridge"]

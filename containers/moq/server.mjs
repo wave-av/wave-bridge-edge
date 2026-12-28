@@ -16,7 +16,8 @@ import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STRAND = join(HERE, 'moq-strand.mjs');
@@ -163,6 +164,17 @@ async function runRoundtrip(n) {
 // [u32 seq][u64 stamp][fill] framing as the proven burst path; reuses moq-strand.mjs unchanged.
 const SOAK_DEFAULT_SECONDS = 60;
 const SOAK_MAX_SECONDS = 3600; // safety cap so a soak request can't run unbounded
+// The caller picks the name in /soak?out=NAME, so it must be a plain file name and lands only in this folder.
+const SOAK_DIR = join(tmpdir(), 'wave-soak');
+const SOAK_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+// No link is followed, and a named pipe fails at once instead of blocking the server.
+const SOAK_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+function soakPath(name) {
+  mkdirSync(SOAK_DIR, { recursive: true, mode: 0o700 });
+  const folder = lstatSync(SOAK_DIR);
+  if (!folder.isDirectory() || folder.uid !== process.getuid()) throw new Error(`${SOAK_DIR} is not a folder of this user`);
+  return join(SOAK_DIR, name);
+}
 const SOAK_TRACKS = {
   a0: { label: 'audio', unitBytes: 200, rate: 50 },   // 200B @ 50/sec
   v0: { label: 'video', unitBytes: 20 * 1024, rate: 15 }, // 20KB @ 15/sec
@@ -180,7 +192,7 @@ const SOAK_TRACKS = {
  * MOQ_STRAND_RECONNECT stderr marker); a non-zero `reconnects` / `exited_early` now means the child
  * PROCESS exited unrecoverably (a genuine failure), not a routine socket blip.
  */
-async function runSoak(seconds, outPath) {
+async function runSoak(seconds, outPath, flag = 'w') {
   const ns = `soak-${process.pid}`;
   const t0 = performance.now();
   const stopping = { value: false };
@@ -301,8 +313,8 @@ async function runSoak(seconds, outPath) {
   };
   if (outPath) {
     try {
-      writeFileSync(outPath, JSON.stringify(receipt));
-      writeFileSync(`${outPath}.done`, `ok=${receipt.ok} survived=${receipt.survived_full_duration}\n`);
+      writeFileSync(outPath, JSON.stringify(receipt), { flag });
+      writeFileSync(`${outPath}.done`, `ok=${receipt.ok} survived=${receipt.survived_full_duration}\n`, { flag });
     } catch (e) {
       process.stderr.write(`soak: failed to write receipt to ${outPath}: ${e?.message ?? e}\n`);
     }
@@ -311,7 +323,14 @@ async function runSoak(seconds, outPath) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://container');
+  let url;
+  try {
+    url = new URL(req.url, 'http://container');
+  } catch { // such as `GET //`, which would otherwise end the process
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'BAD_REQUEST', service: 'wave-moq-bridge' }));
+    return;
+  }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, service: 'wave-moq-bridge', stage: 'live', relay: RELAY }));
@@ -335,9 +354,19 @@ const server = http.createServer(async (req, res) => {
       1,
       Math.min(SOAK_MAX_SECONDS, Number(url.searchParams.get('seconds') ?? process.env.SOAK_SECONDS ?? SOAK_DEFAULT_SECONDS))
     );
-    const outPath = url.searchParams.get('out') ?? process.env.SOAK_OUT ?? null;
+    const name = url.searchParams.get('out');
+    if (name !== null && !SOAK_NAME.test(name)) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, service: 'wave-moq-bridge-soak', error: 'out must be a plain file name' }));
+      return;
+    }
     try {
-      const receipt = await runSoak(seconds, outPath);
+      let receipt;
+      if (name === null) {
+        receipt = await runSoak(seconds, process.env.SOAK_OUT ?? null); // set by the operator, so any path is fine
+      } else {
+        receipt = await runSoak(seconds, soakPath(name), SOAK_FLAGS);
+      }
       res.writeHead(receipt.ok ? 200 : 502, { 'content-type': 'application/json' });
       res.end(JSON.stringify(receipt));
     } catch (err) {
