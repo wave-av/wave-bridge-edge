@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Verbatim `run:` body of GitHub Actions step
+# From GitHub Actions step
 #   _checks.yml / job skill-validate / step [4] "Skill frontmatter gate"
-# at wave-av/wave-bridge-edge 698f7f7509c9. Do not edit by hand: re-extract from the workflow (see .buildkite/README.md).
+# at wave-av/wave-bridge-edge 698f7f7509c9, changed here to fail when a tool fails. See .buildkite/README.md.
 # gh-shell: default
-# Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>` (GH default shell), or `bash -eo pipefail` when the step set `shell: bash`.
+# Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>`. Tested by .buildkite/scripts/gates-selftest.sh.
 python3 - <<'PY'
 import sys, os, re, subprocess
 import yaml
-allf = subprocess.run(["git","ls-files","*SKILL.md"], capture_output=True, text=True).stdout.splitlines()
+allf = subprocess.run(["git","ls-files","*SKILL.md"], stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines()
 # Only validate invocable skills; skip nested reference/vendored SKILL.md.
 skip = ("/references/", "/_external/", "/_consolidated", "/_archived", "/node_modules/", "/dist/")
 files = [f for f in allf if not any(s in "/" + f for s in skip)]
@@ -17,21 +17,20 @@ errs = []
 for p in files:
     d = os.path.basename(os.path.dirname(p))
     t = open(p, encoding="utf-8", errors="replace").read()
-    m = re.match(r"^---\s*\n(.*?)\n---", t, re.S)
+    m = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", t, re.S)
     if not m:
         errs.append(f"{p}: no frontmatter block"); continue
     fm = m.group(1)
-    seen, dup = set(), set()
-    for line in fm.split("\n"):
-        k = re.match(r"^([A-Za-z_][\w-]*):", line)
-        if k: (dup if k.group(1) in seen else seen).add(k.group(1))
-    if dup: errs.append(f"{p}: duplicate frontmatter keys: {', '.join(sorted(dup))}")
     try:
+        node = yaml.compose(fm, Loader=yaml.SafeLoader)   # sees quoted keys too
         data = yaml.safe_load(fm) or {}
     except yaml.YAMLError as e:
         errs.append(f"{p}: invalid YAML frontmatter: {e}"); continue
     if not isinstance(data, dict):
         errs.append(f"{p}: frontmatter is not a mapping"); continue
+    keys = [k.value for k, _ in node.value] if node else []
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup: errs.append(f"{p}: duplicate frontmatter keys: {', '.join(dup)}")
     if data.get("name") != d:
         errs.append(f"{p}: name '{data.get('name')}' != directory '{d}'")
     if not str(data.get("description") or "").strip():

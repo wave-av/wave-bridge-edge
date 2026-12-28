@@ -25,7 +25,7 @@ cd "$BK_REPO_ROOT"
 # (the agent's own job token included) before any gate runs. Names only; values are never read.
 while IFS= read -r _bk_name; do
   case "$_bk_name" in
-    *TOKEN* | *SECRET* | *PASSWORD* | *PRIVATE_KEY* | *API_KEY* | *_PAT | *ACCOUNT_ID* | *AUTH*) unset "$_bk_name" ;;
+    *TOKEN* | *SECRET* | *PASSWORD* | *PRIVATE_KEY* | *API_KEY* | *ACCESS_KEY* | *_PAT | *ACCOUNT_ID* | *AUTH*) unset "$_bk_name" ;;
   esac
 done < <(compgen -e)
 unset _bk_name
