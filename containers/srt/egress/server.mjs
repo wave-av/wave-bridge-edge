@@ -8,7 +8,7 @@
 // ARMED (#53) — this server now opens a REAL `srt://` caller session and pushes frames. On an egress
 // request it spawns ffmpeg (built --enable-libsrt) to PULL the short-lived signed objectUrl (outbound
 // HTTPS GET) and push it to the customer's SRT listener:
-//   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=200000&linger=5
+//   ffmpeg -re -i <objectUrl> -c copy -f mpegts srt://<host>:<port>?mode=caller&latency=1000000&linger=5
 // and returns a REAL receipt: { ok, bytes_sent, packets_dropped, ffmpeg_exit } (200 on exit 0, 502 on a
 // failed push or a source that broke off). If the ffmpeg binary is somehow absent (a mis-built image), it
 // FAIL-CLOSES to an honest 501 — never a fake success. `-c copy` remuxes when the
@@ -47,6 +47,11 @@ const SERVICE = 'wave-srt-egress';
 const FFMPEG = process.env.FFMPEG_BIN ?? '/usr/local/bin/ffmpeg';
 const MAX_BODY = 64 * 1024; // descriptor is tiny JSON; bound it so a request can't buffer unbounded.
 const LINGER_SECONDS = 5;
+// SRT resends lost packets only within this time. ffmpeg reads it in microseconds.
+const LATENCY_US = 1_000_000;
+// The ffmpeg options that set the latency of what we send. A caller who uses one has made a choice.
+// rcvlatency is not one of them: it only covers data coming back to us.
+const LATENCY_OPTIONS = ['latency', 'tsbpddelay', 'peerlatency'];
 const MAX_LINGER_SECONDS = 60;
 
 /** A positive duration from the environment that setTimeout can hold, else the default. */
@@ -95,11 +100,11 @@ function hasEncodedOptionName(url) {
   return q !== -1 && url.slice(q + 1).split('&').some((p) => p.split('=')[0].includes('%'));
 }
 
-/** Every `linger` value in an srt:// URL, read as ffmpeg reads the query. */
-function lingerValues(url) {
+/** Every value of one option in an srt:// URL, read as ffmpeg reads the query. */
+function optionValues(url, name) {
   const q = url.indexOf('?');
   if (q === -1) return [];
-  return url.slice(q + 1).split('&').filter((p) => p === 'linger' || p.startsWith('linger=')).map((p) => p.slice(7));
+  return url.slice(q + 1).split('&').filter((p) => p === name || p.startsWith(`${name}=`)).map((p) => p.slice(name.length + 1));
 }
 
 /** Validate the untrusted dial-OUT SRT URL. SRT URLs aren't WHATWG-"special", so parse the authority via
@@ -112,7 +117,7 @@ function validateDest(raw) {
     return { ok: false, reason: 'destUrl must start with srt:// (e.g. srt://host:9000?mode=caller)' };
   if (UNSAFE_CHARS.test(raw)) return { ok: false, reason: 'destUrl must not contain spaces or control characters' };
   if (hasEncodedOptionName(raw)) return { ok: false, reason: 'destUrl option names must not be percent-encoded' };
-  const linger = lingerValues(raw);
+  const linger = optionValues(raw, 'linger');
   if (linger.length > 1 || (linger.length === 1 && !(/^\d{1,2}$/.test(linger[0]) && Number(linger[0]) <= MAX_LINGER_SECONDS)))
     return { ok: false, reason: `destUrl may set linger once, as whole seconds from 0 to ${MAX_LINGER_SECONDS}` };
   let host, port;
@@ -146,12 +151,14 @@ function validateObjectUrl(raw) {
 
 let ffmpegReady = false; // probed once at startup; gates armed-vs-scaffold honesty.
 
-/** Add `linger` to an already validated srt:// URL, unless the caller chose a value. */
-function withLinger(destUrl) {
-  const q = destUrl.indexOf('?');
-  if (q === -1) return `${destUrl}?linger=${LINGER_SECONDS}`;
-  if (lingerValues(destUrl).length > 0) return destUrl;
-  return `${destUrl}${/[?&]$/.test(destUrl) ? '' : '&'}linger=${LINGER_SECONDS}`;
+/** Add `linger` and `latency` to an already validated srt:// URL, each unless the caller chose a value. */
+function withDefaults(destUrl) {
+  const add = [];
+  if (!LATENCY_OPTIONS.some((name) => optionValues(destUrl, name).length > 0)) add.push(`latency=${LATENCY_US}`);
+  if (optionValues(destUrl, 'linger').length === 0) add.push(`linger=${LINGER_SECONDS}`);
+  if (add.length === 0) return destUrl;
+  const joint = !destUrl.includes('?') ? '?' : /[?&]$/.test(destUrl) ? '' : '&';
+  return `${destUrl}${joint}${add.join('&')}`;
 }
 
 /** ffmpeg's own text can repeat the signed source URL, the SRT passphrase or any option value, in forms no
@@ -181,14 +188,14 @@ function droppedPackets(stderr, code) {
  *  wait for the receiver's latency (up to 30 s) is not, so keep SRT_STALL_TIMEOUT_MS above it.
  *  A gap in the recording's timestamps also sends nothing, so a longer gap than this ends the push. */
 function stallLimitMs(dest) {
-  return STALL_TIMEOUT_MS + Number(lingerValues(dest)[0]) * 1000;
+  return STALL_TIMEOUT_MS + Number(optionValues(dest, 'linger')[0]) * 1000;
 }
 
 /** Spawn ffmpeg to pull objectUrl and push to destUrl as MPEG-TS over SRT caller. Resolves a receipt.
  *  Never throws; a failed push resolves { ok:false }. bytes_sent is parsed from ffmpeg's progress feed. */
 function pushSrt(objectUrl, destUrl, res) {
   return new Promise((resolve) => {
-    const dest = withLinger(destUrl);
+    const dest = withDefaults(destUrl);
     const stallMs = stallLimitMs(dest);
     const args = [
       '-hide_banner', '-loglevel', 'error',
