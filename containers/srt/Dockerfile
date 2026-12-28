@@ -25,6 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /usr/local/lib/libsrt* /usr/local/lib/
 COPY --from=builder /usr/local/bin/wave-srt-bridge /usr/local/bin/
 RUN ldconfig
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave
 # SRT UDP default 9000-9100 + bridge HTTP control 8080
 EXPOSE 9000-9100/udp 8080/tcp
+USER wave
 ENTRYPOINT ["/usr/local/bin/wave-srt-bridge"]

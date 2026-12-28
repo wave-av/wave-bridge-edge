@@ -56,6 +56,6 @@ func main() {
 }
 
 func ndiSDKPresent() bool {
-	_, err := os.Stat("/usr/local/lib/libndi.so")
+	_, err := os.Stat("/opt/ndi/libndi.so") // where entrypoint.sh puts it
 	return err == nil
 }
