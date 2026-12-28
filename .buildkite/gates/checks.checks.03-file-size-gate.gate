@@ -7,11 +7,12 @@
 # gh-env: MAX=800
 # Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>`. Tested by .buildkite/scripts/gates-selftest.sh.
 fail=0
-files=$(git ls-files '*.ts' '*.tsx' '*.js' '*.py')
+files=$(git -c core.quotePath=false ls-files '*.ts' '*.tsx' '*.js' '*.py')
 while IFS= read -r f; do
   case "$f" in '' | *.types.ts | *.d.ts) continue ;; esac
-  grep -qxF "$f" .github/.filesize-allowlist 2>/dev/null && continue   # justified exception
-  n=$(awk 'END { print NR }' "$f")   # wc -l misses a last line without a line break
+  grep -qxF -- "$f" .github/.filesize-allowlist 2>/dev/null && continue   # justified exception
+  # wc -l misses a last line without a line break. "<" because awk reads a name like a=1.js as a variable.
+  n=$(awk 'END { print NR }' < "$f")
   if [ "$n" -gt "$MAX" ]; then echo "::error::$f has $n lines (> $MAX)"; fail=1; fi
 done <<< "$files"
 if [ "$fail" = 0 ]; then echo "file-size gate passed (all <= $MAX lines)"; fi

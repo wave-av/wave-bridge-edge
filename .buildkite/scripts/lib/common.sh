@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared helpers for .buildkite/scripts/*.sh. SOURCED by every step script, never run directly.
 #
-# Verbatim GitHub step bodies run as gates, then one summary per step. No running step here holds a
+# GitHub step bodies run as gates, then one summary per step. No running step here holds a
 # credential.
 #
 # Contract every step script inherits from here:
@@ -10,7 +10,8 @@
 #   - BUILDKITE_BRANCH / BUILDKITE_MESSAGE are untrusted data: never eval'd, never interpolated into a
 #     command string.
 #   - Temp dirs are job-local and removed on exit.
-#   - Gates are the VERBATIM `run:` bodies of the GitHub Actions steps they replace (.buildkite/gates/),
+#   - Gates are the `run:` bodies of the GitHub Actions steps they replace (.buildkite/gates/, the README
+#     lists the few that differ on purpose),
 #     each run as `bash -e <file>` (the GH default shell). A failing gate never stops the other gates of
 #     the step: every gate runs, then bk_gates_summary prints one verdict line per gate and fails the
 #     step if any blocking gate failed.
@@ -122,7 +123,7 @@ bk_gate_workdir() {
   printf -v "$2" '%s' "$__dir"
 }
 
-# bk_gate <label> <gate file> [advisory]: run one verbatim gate in its GH working directory with the
+# bk_gate <label> <gate file> [advisory]: run one gate in its GH working directory with the
 # step's literal GH `env:` (`# gh-env: NAME=value` header lines). Never aborts the step; records the
 # verdict (and sets _bk_last_rc) for bk_gates_summary.
 bk_gate() {

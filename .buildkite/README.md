@@ -1,8 +1,8 @@
 # wave-bridge-edge on Buildkite (shadow mode)
 
 This directory ports wave-bridge-edge's credential-free GitHub Actions gates to Buildkite, using WAVE's
-shared pipeline templates. Nothing under `.github/` changes. The pipeline exists and has passed on this
-branch. Its result is not a required check yet.
+shared pipeline templates. Nothing under `.github/` changes. The pipeline exists, and its first build
+passed. Its result is not a required check yet.
 
 ## Fork pull requests
 
@@ -37,10 +37,11 @@ fails the step if any blocking gate failed.
 Eight gates differ from GitHub on purpose, because the originals can pass when a tool fails or miss a case.
 Edit them here, and add a case to `scripts/gates-selftest.sh`:
 
-- Secret scan: a read error fails the gate, and the log shows only the file and line.
+- Secret scan: a read or filter error fails the gate, a blank allowlist line allows nothing, and the log shows
+  only the file and line.
 - File size: a failing `git` fails the gate, and a last line without a line break counts.
 - Skill frontmatter: a failing `git` fails the gate. Quoted duplicate keys and text after the closing line are found.
-- URL convention: a failing `git` fails the gate. Wildcards and capitals are found.
+- URL convention: a failing `git` or an unreadable file fails the gate. Wildcards and capitals are found.
 - gofmt, for all four adapters: a failing `gofmt` fails the gate.
 
 ## Parity: every GitHub Actions job
@@ -111,7 +112,7 @@ for these meanwhile.
 ## Credentials
 
 No running step declares a secret. The agent hands each job its own token, and `scripts/lib/common.sh` unsets
-that and every other credential-shaped name before any gate runs.
+that and every other name that matches its credential patterns before any gate runs.
 
 ## Checking a change locally
 

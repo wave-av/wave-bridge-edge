@@ -7,7 +7,8 @@
 python3 - <<'PY'
 import sys, os, re, subprocess
 import yaml
-allf = subprocess.run(["git","ls-files","*SKILL.md"], stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines()
+out = subprocess.run(["git","ls-files","-z","*SKILL.md"], stdout=subprocess.PIPE, check=True).stdout
+allf = [os.fsdecode(f) for f in out.split(b"\0") if f]
 # Only validate invocable skills; skip nested reference/vendored SKILL.md.
 skip = ("/references/", "/_external/", "/_consolidated", "/_archived", "/node_modules/", "/dist/")
 files = [f for f in allf if not any(s in "/" + f for s in skip)]
