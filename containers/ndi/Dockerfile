@@ -39,7 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # NDI Library binary fetched at runtime (license-clearance pending).
 # When NDI_SDK_URL + NDI_SDK_SHA256 env vars are set, entry script downloads + verifies.
 # It goes to /opt/ndi, which belongs to the container's user.
-RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave \
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave \
     && install -d -o wave -g wave -m 0755 /opt/ndi
 ENV LD_LIBRARY_PATH=/opt/ndi
 COPY --from=builder /usr/local/bin/wave-ndi-bridge /usr/local/bin/
