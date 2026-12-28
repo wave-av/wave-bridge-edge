@@ -10,8 +10,16 @@ All notable changes to this project are documented here. The format is based on
 
 - The MoQ encoder container uses ws 8.23.4 (was 8.21.1), which fixes a memory exhaustion
   flaw in the WebSocket server. Development tools get fixed versions of vite, undici, ws,
-  sharp, postcss, source-map-js and vitest. `overrides` in `package.json` sets undici, ws
-  and sharp, because miniflare pins vulnerable versions. The deployed worker is unchanged.
+  sharp, postcss, source-map-js and vitest. The deployed worker is unchanged.
+- wrangler 4.177.0, esbuild 0.28.2 and zod 4.6.6 fix the last known weaknesses in the
+  development tools. The Worker tests use @cloudflare/vitest-plugin 1.13.2, the renamed
+  successor of @cloudflare/vitest-pool-workers. `wrangler dev` and the tests no longer build the
+  container images. `npx wrangler dev --enable-containers` still does.
+- The four Go adapters need Go 1.26.11 or newer, for its security fixes.
+- `/soak?out=` in the MoQ container takes a plain file name and writes only to `wave-soak` in
+  the temporary folder. Before, it wrote to any path. The public worker never calls `/soak`.
+  `SOAK_OUT`, which the operator sets, still takes any path.
+- A malformed address, such as `GET //`, no longer ends the MoQ container's server. It answers 400.
 
 ### Fixed
 
