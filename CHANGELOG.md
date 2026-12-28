@@ -29,6 +29,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `/bridge` works with the live MoQ relay again. The relay speaks MoQ draft 20, and the bridge's client
+  still spoke draft 18, so every round trip ended with 502. The MoQ encoder container uses the
+  same client and gets the same fix.
+
 - SRT egress sends recordings in real time. Before, it sent as fast as it could and
   answered 200 while the receiver lost most frames. A patch to ffmpeg makes it wait
   until the receiver has acknowledged the last packets (5 seconds unless `linger` is set),

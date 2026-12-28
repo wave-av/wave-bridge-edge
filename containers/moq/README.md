@@ -16,7 +16,7 @@ MoQ is the strand that genuinely runs in the cloud; `/srt` and `/ndi` stay hones
 ## What runs
 
 - **`moq-strand.mjs`** — vendored **verbatim** from the WAVE transports MoQ strand (built on
-  `wave-moq-edge`'s draft-18 wire codec `src/moq-wire.ts` @ `752efd7`). Zero npm deps; a real MoQ client
+  `wave-moq-edge`'s draft-20 wire codec `src/moq-wire*.ts` @ `4e88630f`). Zero npm deps; a real MoQ client
   of the live relay over the global `WebSocket`. Never hand-edit — re-vendor the bundled strand artifact
   from the upstream transports source.
 - **`server.mjs`** — HTTP control plane (port 8080). On `GET /bridge?n=N` it spawns `node
