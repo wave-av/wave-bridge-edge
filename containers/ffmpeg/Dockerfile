@@ -96,5 +96,7 @@ RUN set -eu; \
     printf '%s' "$conf" | grep -q -- '--enable-gpl' \
       || { echo "ERROR: buildconf lacks --enable-gpl - the assertion is reading the wrong thing"; exit 1; }; \
     echo "OK: ffmpeg is not nonfree; this binary is redistributable."
+RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave
 EXPOSE 8080/tcp
+USER wave
 ENTRYPOINT ["/usr/local/bin/ffmpeg"]

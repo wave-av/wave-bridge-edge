@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Security
 
+- The NDI, SRT, OMT and FFmpeg containers no longer run as root. The NDI container keeps its
+  library in `/opt/ndi` and now has the `curl` that its start script calls. To write to a folder
+  mounted into the FFmpeg container, pass `--user`.
 - The MoQ encoder container uses ws 8.23.4 (was 8.21.1), which fixes a memory exhaustion
   flaw in the WebSocket server. Development tools get fixed versions of vite, undici, ws,
   sharp, postcss, source-map-js and vitest. The deployed worker is unchanged.

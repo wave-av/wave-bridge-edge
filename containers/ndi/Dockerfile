@@ -34,15 +34,20 @@ RUN go build -trimpath -ldflags="-s -w" -o /usr/local/bin/wave-ndi-bridge ./cmd/
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libavahi-client3 libavahi-common3 \
+    ca-certificates curl libavahi-client3 libavahi-common3 \
     && rm -rf /var/lib/apt/lists/*
 # NDI Library binary fetched at runtime (license-clearance pending).
 # When NDI_SDK_URL + NDI_SDK_SHA256 env vars are set, entry script downloads + verifies.
+# It goes to /opt/ndi, which belongs to the container's user.
+RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave \
+    && install -d -o wave -g wave -m 0755 /opt/ndi
+ENV LD_LIBRARY_PATH=/opt/ndi
 COPY --from=builder /usr/local/bin/wave-ndi-bridge /usr/local/bin/
 COPY entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh
 # NDI traffic uses mDNS (UDP 5353) for discovery + arbitrary high ports for streams.
 # In production these get bridged via the Local Agent (host-mode wave-agent).
 EXPOSE 5353/udp 8080/tcp
+USER wave
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["/usr/local/bin/wave-ndi-bridge"]
