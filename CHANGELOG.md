@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- SRT egress uses 1,000 ms latency when `destUrl` sets none. SRT can then resend
+  more lost packets in time. Before, the receiver's own setting decided, 120 ms by default.
+  A receiver on that default shows the picture 880 ms later, and one set lower waits longer.
+
 ### Security
 
 - The MoQ, MoQ encoder and SRT egress containers use Node.js 24.24.0, pinned by checksum. Before,
@@ -33,12 +39,22 @@ All notable changes to this project are documented here. The format is based on
   (`//`) ended the process before the secret was checked. After that check, broken
   percent-encoding, a `null` body and a client that left mid-body also ended it.
 
+- `/bridge` works with the live MoQ relay again. The relay speaks MoQ draft 20, and the bridge's client
+  still spoke draft 18, so every round trip ended with 502. The MoQ encoder container uses the
+  same client and gets the same fix.
+
 - SRT egress sends recordings in real time. Before, it sent as fast as it could and
   answered 200 while the receiver lost most frames. A patch to ffmpeg makes it wait
   until the receiver has acknowledged the last packets (5 seconds unless `linger` is set),
   and the push fails if that does not happen. `packets_dropped` counts packets that the
   sender gave up on. A source that breaks off midway now fails the push. Failed pushes
   return a fixed reason instead of ffmpeg's text, and closing the request stops the push.
+
+- SRT egress no longer fails a push because its very last packet was lost once. libsrt does not
+  resend that one by itself, so ffmpeg now sends empty MPEG-TS packets after it while it waits
+  for the receiver's acknowledgement. A push that fails because the end was not confirmed now
+  ends after `linger` seconds. Before, it took about twice as long. If part of the
+  end had to be resent, the push stays open longer, so that the receiver can still play it. `linger` may now be at most 25 (was 60).
 
 - SRT images now build libsrt 1.5.7 (was 1.5.5), which includes the fix for
   CVE-2026-55869. The ingress image also installs `tcl`, without which its
