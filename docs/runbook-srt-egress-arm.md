@@ -24,8 +24,8 @@
 ## Arm sequence
 
 ### 1. Build the egress image (build-only — no ◆)
-Replace the scaffold control-plane image with the real sender. Layer ffmpeg 8.1.1 (mirror
-`containers/ffmpeg/Dockerfile`) + libsrt v1.5.5 (mirror `containers/srt/Dockerfile`'s multi-stage build)
+Replace the scaffold control-plane image with the real sender. Layer ffmpeg n9.0 (mirror
+`containers/ffmpeg/Dockerfile`) + libsrt v1.5.7 (mirror `containers/srt/Dockerfile`'s multi-stage build)
 into `containers/srt/egress/Dockerfile`, so the container can run:
 ```
 ffmpeg -i "<objectUrl>" -c copy -f mpegts "srt://<host>:<port>?mode=caller&latency=200"

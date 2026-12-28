@@ -45,4 +45,4 @@ We bundle the open-source libx265 because hardware codec availability varies per
 - ffmpeg 8.1.1 — https://ffmpeg.org/download.html
 - AOMedia AVM (AV2 reference) — https://gitlab.com/AOMediaCodec/avm
 - AV2 spec announcement — https://aomedia.org/
-- libsrt (sibling container) — https://github.com/Haivision/srt (v1.5.5)
+- libsrt (sibling container) — https://github.com/Haivision/srt (v1.5.7)

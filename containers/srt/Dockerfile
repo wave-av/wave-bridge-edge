@@ -3,16 +3,16 @@
 
 FROM golang:1.26-bookworm AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake libssl-dev pkg-config \
+    build-essential cmake libssl-dev pkg-config tcl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
-# Vendor libsrt at the latest stable tag (v1.5.5, 2024-04-28) for reproducibility.
-# Notable fixes vs prior: token-bucket MAXREXMITBW controller, handshake buffer-overflow
-# fix, srt_strerror() reentrancy fix, Windows ARM64 support (not used by us but tracks
-# upstream platform parity), CMake 3.5+ compatibility, static OpenSSL build fixes.
-ARG LIBSRT_VERSION=v1.5.5
-RUN git clone --depth=1 --branch=${LIBSRT_VERSION} https://github.com/Haivision/srt.git
+# Vendor libsrt v1.5.7. Pin the commit the tag resolves to, so a moved tag cannot change the image.
+ARG LIBSRT_COMMIT=899348d8318eb9a3c5a5b6ec43c4a1114288773a
 WORKDIR /build/srt
+RUN git init -q . \
+    && git remote add origin https://github.com/Haivision/srt.git \
+    && git fetch --depth=1 origin "$LIBSRT_COMMIT" \
+    && git checkout -q FETCH_HEAD
 RUN ./configure --prefix=/usr/local && make -j$(nproc) && make install
 WORKDIR /build/bridge
 COPY adapter/ ./

@@ -7,7 +7,7 @@
 # activation path; the ingress Go adapter (containers/srt/adapter) can never run hosted on CF Containers.
 #
 # ARMED STAGE (#53) — this image now carries a REAL sender: ffmpeg (built --enable-libsrt) + libsrt
-# v1.5.5 (pinned to match containers/srt/Dockerfile's ingress vendor for parity). On a /egress (or
+# v1.5.7 (pinned to match containers/srt/Dockerfile's ingress vendor for parity). On a /egress (or
 # forwarded /srt) request, server.mjs PULLs the short-lived signed objectUrl (outbound GET) and pushes it
 # to the customer's srt:// listener via `ffmpeg -i <objectUrl> -c copy -f mpegts srt://…?mode=caller`,
 # returning a real receipt (ffmpeg exit + bytes). libsrt is BSD (no license gate, unlike NDI/Vizrt).
@@ -18,18 +18,21 @@
 # Secret-free: no R2 creds live here (single-writer A-DO invariant — the DO/driver owns R2). The egress
 # stage only PULLs the short-lived signed objectUrl it is handed on each request.
 
-# ---- builder: vendor libsrt v1.5.5 (mirror containers/srt/Dockerfile pin) + build ffmpeg --enable-libsrt
+# ---- builder: vendor libsrt v1.5.7 (mirror containers/srt/Dockerfile pin) + build ffmpeg --enable-libsrt
 FROM debian:bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake nasm pkg-config git ca-certificates \
     libssl-dev zlib1g-dev libx264-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# libsrt v1.5.5 (2024-04-28) — same pin as the ingress adapter Dockerfile for vendor parity. libsrt's
+# libsrt v1.5.7, pinned to the commit the tag resolves to — same pin as the ingress adapter Dockerfile for vendor parity. libsrt's
 # canonical build is cmake (its `./configure` is a tclsh wrapper that isn't present in a slim image).
-ARG LIBSRT_VERSION=v1.5.5
-RUN git clone --depth=1 --branch=${LIBSRT_VERSION} https://github.com/Haivision/srt.git /build/srt
+ARG LIBSRT_COMMIT=899348d8318eb9a3c5a5b6ec43c4a1114288773a
 WORKDIR /build/srt
+RUN git init -q . \
+    && git remote add origin https://github.com/Haivision/srt.git \
+    && git fetch --depth=1 origin "$LIBSRT_COMMIT" \
+    && git checkout -q FETCH_HEAD
 RUN cmake -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release \
         -DENABLE_APPS=OFF -DENABLE_SHARED=ON -DENABLE_STATIC=OFF . \
     && make -j"$(nproc)" && make install && ldconfig

@@ -23,7 +23,7 @@ MoQ strand's outbound WebSocket.
   ```
   and returns a real receipt `{ ok, bytes_sent, ffmpeg_exit }` (200 on exit 0, 502 on a failed push).
   **No fabrication:** if the ffmpeg binary is missing it fail-closes to an honest `501`.
-- **ffmpeg** (built `--enable-libsrt`) + **libsrt v1.5.5** — the real wire sender. `-c copy` remuxes
+- **ffmpeg** (built `--enable-libsrt`) + **libsrt v1.5.7** — the real wire sender. `-c copy` remuxes
   H.264/AAC recordings straight into MPEG-TS; libx264 is available for the transcode fallback.
 
 ## Security
