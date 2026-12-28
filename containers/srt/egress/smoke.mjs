@@ -53,11 +53,14 @@ https.createServer({ key: fs.readFileSync(`${dir}/key.pem`), cert: fs.readFileSy
   fs.createReadStream(file, { start, end }).pipe(res);
 }).listen(8443);
 
+// The server under test runs beside this script and speaks plain HTTP. These requests never leave the container.
+// nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
+const egress = (init) => fetch('http://127.0.0.1:8080/egress', init);
 const srv = spawn('node', [server], { env: { ...process.env, PORT: '8080', SRT_STALL_TIMEOUT_MS: '4000' }, stdio: 'ignore' });
 await wait(1000);
 
 async function push(file, port, extra = '') {
-  const res = await fetch('http://127.0.0.1:8080/egress', {
+  const res = await egress({
     method: 'POST',
     body: JSON.stringify({ target: 'srt', objectUrl: `https://${ip}:8443/${file}?sig=${SECRET}`, destUrl: `srt://${ip}:${port}${extra}` }),
   });
@@ -159,7 +162,7 @@ for (const [name, objectUrl, destUrl, want] of [
   ['invalid option value', src, `${dst}&pbkeylen=${SECRET}`, 502],
   ['invalid transport type', src, `${dst}&transtype=${SECRET}`, 502],
 ]) {
-  const res = await fetch('http://127.0.0.1:8080/egress', { method: 'POST', body: JSON.stringify({ target: 'srt', objectUrl, destUrl }) });
+  const res = await egress({ method: 'POST', body: JSON.stringify({ target: 'srt', objectUrl, destUrl }) });
   const body = await res.json();
   check(name, res.status === want && !leaks(body), `http ${res.status}, ${JSON.stringify(body.detail ?? body.reason)}`);
 }
@@ -173,7 +176,7 @@ for (const [name, objectUrl, destUrl, want] of [
   const rx = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-i', `srt://0.0.0.0:${p}?mode=listener&${LATENCY}`, '-c', 'copy', `${dir}/gone.ts`], { stdio: 'ignore' });
   await wait(700);
   const ctl = new AbortController();
-  const req = fetch('http://127.0.0.1:8080/egress', { method: 'POST', signal: ctl.signal, body: JSON.stringify({ target: 'srt', objectUrl: `https://${ip}:8443/long.mp4`, destUrl: `srt://${ip}:${p}${Q}` }) }).catch(() => {});
+  const req = egress({ method: 'POST', signal: ctl.signal, body: JSON.stringify({ target: 'srt', objectUrl: `https://${ip}:8443/long.mp4`, destUrl: `srt://${ip}:${p}${Q}` }) }).catch(() => {});
   await wait(3000);
   const before = senders();
   ctl.abort();
@@ -198,7 +201,7 @@ for (const [name, objectUrl, destUrl, want] of [
   sock.destroy();
   await wait(300);
   for (const body of ['null', '[]', '7']) {
-    const status = await fetch('http://127.0.0.1:8080/egress', { method: 'POST', body }).then((r) => r.status, String);
+    const status = await egress({ method: 'POST', body }).then((r) => r.status, String);
     check(`body is ${body}`, status === 400, `http ${status}`);
   }
   // A request target that is not a valid URL.

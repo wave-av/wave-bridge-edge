@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Security
 
+- The MoQ, MoQ encoder and SRT egress containers use Node.js 24.24.0, pinned by checksum. Before,
+  they used the newest 24 release at build time, so an old build can lack the fix for
+  CVE-2026-111497 (Node.js 24.22.1 or newer has it).
 - The NDI, SRT, OMT and FFmpeg containers no longer run as root. The NDI container keeps its
   library in `/opt/ndi` and now has the `curl` that its start script calls. To write to a folder
   mounted into the FFmpeg container, pass `--user`.
