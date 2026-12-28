@@ -41,7 +41,7 @@ Edit them here, and add a case to `scripts/gates-selftest.sh`:
   only the file and line.
 - File size: a failing `git` fails the gate, and a last line without a line break counts.
 - Skill frontmatter: a failing `git` fails the gate. Quoted duplicate keys and text after the closing line are found.
-- URL convention: a failing `git` or an unreadable file fails the gate. Wildcards and capitals are found.
+- URL convention: a failing tool or an unreadable file fails the gate. Wildcards and capitals are found.
 - gofmt, for all four adapters: a failing `gofmt` fails the gate.
 
 ## Parity: every GitHub Actions job

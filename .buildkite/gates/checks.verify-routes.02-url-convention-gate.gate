@@ -15,6 +15,8 @@ while IFS= read -r f; do
   rc=0
   hosts=$(grep -oE '"[*a-zA-Z0-9._-]+\.[wW][aA][vV][eE]\.[oO][nN][lL][iI][nN][eE][^"]*"' -- "$f") || rc=$?
   if [ "$rc" -gt 1 ]; then echo "::error::could not read $f"; fail=1; continue; fi
+  hosts=$(set -o pipefail; printf '%s\n' "$hosts" | tr -d '"' | tr '[:upper:]' '[:lower:]' | cut -d/ -f1 | sort -u) \
+    || { echo "::error::could not list the addresses in $f"; fail=1; continue; }
   while IFS= read -r h; do
     [ -z "$h" ] && continue
     case "$h" in
@@ -35,7 +37,7 @@ while IFS= read -r f; do
       *)
         echo "::warning file=$f::URL $h unrecognized — verify against docs/conventions/url-naming.md" ;;
     esac
-  done < <(printf '%s\n' "$hosts" | tr -d '"' | tr '[:upper:]' '[:lower:]' | cut -d/ -f1 | sort -u)
+  done <<< "$hosts"
 done <<< "$files"
 if [ "$any" = 0 ]; then echo "no wrangler.toml — verify-routes is a no-op"; exit 0; fi
 if [ "$fail" = 0 ]; then echo "verify-routes passed"; fi

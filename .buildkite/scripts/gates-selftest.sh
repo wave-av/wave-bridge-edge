@@ -29,7 +29,8 @@ case "$out" in *"$fake"*) echo 'BAD  secret scan: the secret is printed'; failed
 n=$((n + 1))
 echo "x = $fake # pragma: allowlist secret" > a.txt; try pass 'clean' $secret 'secret scan: allowed line'
 rm a.txt; echo "x = $fake" > a:b:c.txt; try fail './a:b:c.txt:1' $secret 'secret scan: colons in the file name'
-mkdir .github; printf '\n' > .github/.secret-allowlist; try fail 'a:b:c.txt:1' $secret 'secret scan: a blank allowlist line allows nothing'
+printf '\351 %s\n' "$fake" > a:b:c.txt; try fail './a:b:c.txt:1' $secret 'secret scan: a file with a broken character'
+mkdir .github; printf '\nother.txt\n' > .github/.secret-allowlist; try fail 'a:b:c.txt:1' $secret 'secret scan: a blank allowlist line allows nothing'
 printf '\na:b:c.txt\n' > .github/.secret-allowlist; try pass 'clean' $secret 'secret scan: allowlisted file'
 rm -r .github
 real="$(command -v grep)"
@@ -61,6 +62,10 @@ repo; echo 'pattern = "srt.wave.online/*"' > wrangler.toml; git add .; try pass 
 echo 'pattern = "*.srt-edge.wave.online/*"' > wrangler.toml; try fail 'banned -edge' $url 'URL: wildcard'
 echo 'pattern = "SRT-Edge.Wave.Online/*"' > wrangler.toml; try fail 'banned -edge' $url 'URL: capitals'
 rm wrangler.toml; ln -s missing wrangler.toml; try fail 'could not read' $url 'URL: unreadable file'
+rm wrangler.toml; echo 'pattern = "srt-edge.wave.online/*"' > wrangler.toml
+printf '#!/bin/sh\nexit 2\n' > "$tmp/bin/tr"; chmod +x "$tmp/bin/tr"
+PATH="$tmp/bin:$PATH" try fail 'could not list' $url 'URL: a tool in the pipe fails'
+rm "$tmp/bin/tr"
 repo; mkdir ./-é; echo 'pattern = "srt-edge.wave.online/*"' > ./-é/wrangler.toml; git add .; try fail 'banned -edge' $url 'URL: leading dash and accent'
 rm -rf .git; try fail 'not a git repository' $url 'URL: git fails'
 
