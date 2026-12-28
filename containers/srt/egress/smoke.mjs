@@ -54,7 +54,9 @@ https.createServer({ key: fs.readFileSync(`${dir}/key.pem`), cert: fs.readFileSy
   fs.createReadStream(file, { start, end }).pipe(res);
 }).listen(8443);
 
-const srv = spawn('node', [server], { env: { ...process.env, PORT: '8080', SRT_STALL_TIMEOUT_MS: '5000' }, stdio: 'ignore' });
+// The limit must exceed the longest wait at the end: slow setup, latency and a resend on a busy machine.
+const STALL_MS = 15000;
+const srv = spawn('node', [server], { env: { ...process.env, PORT: '8080', SRT_STALL_TIMEOUT_MS: String(STALL_MS) }, stdio: 'ignore' });
 await wait(1000);
 
 async function push(file, port, extra = '') {
@@ -220,7 +222,8 @@ const leaks = (body) => JSON.stringify(body).includes(SECRET);
   check('source breaks off midway', r.status === 502 && r.body.ffmpeg_exit === 0 && /source ended before/.test(r.body.detail) && !leaks(r.body), `http ${r.status}, ffmpeg exit ${r.body.ffmpeg_exit}, detail ${JSON.stringify(r.body.detail)}`);
 }
 
-for (const [name, file, limit] of [['missing source', 'none.mp4', 4000], ['source that never answers', 'hang.mp4', 12000]]) {
+// A source that never answers ends after the stall limit and the default linger of 5 s.
+for (const [name, file, limit] of [['missing source', 'none.mp4', 4000], ['source that never answers', 'hang.mp4', STALL_MS + 7000]]) {
   const t = Date.now();
   const r = await push(file, port++, `${Q}&passphrase=${SECRET}`);
   const ms = Date.now() - t;

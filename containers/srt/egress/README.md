@@ -40,7 +40,8 @@ MoQ strand's outbound WebSocket.
   - If something had to be resent at the end, or the acknowledgement takes about as long as the latency, the receiver
     may play the last packet only when the empty ones are due. The push then stays open for the latency plus
     `linger` and about 1.5 s, and fails if the receiver leaves before that. This also happens whenever the latency
-    is shorter than the round trip. A latency above about 58 s can then reach the stall limit below.
+    is shorter than the round trip. If the latency and the time the connection took add up to more than about 58 s,
+    the push can then reach the stall limit below. It answers 502, although the whole recording may have arrived.
   - If the receiver or the network stalls for more than about a second, packets can be lost and the push goes on.
     `packets_dropped` counts the ones the sender gave up on, or is `null` if that is unknown. Packets that the
     receiver discards are not counted.
