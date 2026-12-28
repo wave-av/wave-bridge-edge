@@ -36,6 +36,12 @@ The AV2 path is slower than other codecs (reference encoder, no hardware acceler
 - `ffprobe` — stream inspection (used by bridge control plane for content-type negotiation)
 - `aomenc` / `aomdec` — AV2 reference codec until ffmpeg bridges libavm
 
+## User
+
+The container runs as the user `wave` (10001), without root rights. To write into a mounted folder on Linux, run it as the folder's owner:
+
+`docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" IMAGE -i /work/in.mp4 /work/out.mkv`
+
 ## Why no x265/H.265 hardware-only
 
 We bundle the open-source libx265 because hardware codec availability varies per CF Container instance class. Software fallback ensures every transcode path works on every instance.
@@ -45,4 +51,4 @@ We bundle the open-source libx265 because hardware codec availability varies per
 - ffmpeg 8.1.1 — https://ffmpeg.org/download.html
 - AOMedia AVM (AV2 reference) — https://gitlab.com/AOMediaCodec/avm
 - AV2 spec announcement — https://aomedia.org/
-- libsrt (sibling container) — https://github.com/Haivision/srt (v1.5.5)
+- libsrt (sibling container) — https://github.com/Haivision/srt (v1.5.7)
