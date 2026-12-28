@@ -23,8 +23,8 @@
 // locally without a live Cloudflare account. wave-bridge-edge has NEITHER of those; its
 // wrangler.toml audited clean of remote-credential-only bindings. Instead it declares TWO
 // `[[containers]]` blocks (MoqContainer, SrtContainer) whose images ARE buildable fully locally
-// via Docker (verified: `wrangler dev --enable-containers` boots clean with zero CF
-// credentials, Docker builds both images, "Ready on" prints) — so containers are not a
+// via Docker (verified before wrangler.toml set `[dev] enable_containers = false`: `wrangler dev` boots
+// clean with zero CF credentials, Docker builds both images, "Ready on" prints) — so containers are not a
 // credential problem here. They are a BUDGET problem: containers/srt/egress/Dockerfile compiles
 // ffmpeg n8.1.1 and libsrt v1.5.5 FROM SOURCE (git clone + `./configure && make`) on every
 // uncached run, which is a multi-minute-to-tens-of-minutes cold build — the wrong shape for a
