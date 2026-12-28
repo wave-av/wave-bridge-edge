@@ -319,7 +319,7 @@ function egressBadRequest(reason: string): Response {
 // is the FAVORABLE direction: a sender pushes OUT (outbound), and CF Containers reach the net only
 // outbound (containers/moq/README.md), so egress is more tractable than ingress ever was. Genuinely
 // net-new; built+proven only in P2/P3. P1 builds NO image, touches NO Dockerfile, fetches NO SDK.
-//   • SRT  (containers/srt, libsrt v1.5.5 vendored): MoQ/file → SRT CALLER (push OUT to a customer
+//   • SRT  (containers/srt, libsrt v1.5.7 vendored): MoQ/file → SRT CALLER (push OUT to a customer
 //     listener) — outbound, container-friendly; plain ffmpeg codec (H.264/AAC in MPEG-TS). Likely the
 //     FIRST baseband receipt (no license gate). `ffplay srt://…` locks the proof.
 //   • NDI  (containers/ndi): MoQ/file → NDI 6 sender (NDIlib_send_*), libndi_advanced RUNTIME-FETCHED

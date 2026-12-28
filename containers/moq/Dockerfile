@@ -8,7 +8,7 @@
 #
 # This image is built at DEPLOY time (wrangler `image = ./containers/moq/Dockerfile`); the PR gate runs
 # `wrangler deploy --dry-run` and does not build it.
-FROM node:24-slim
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 WORKDIR /app
 # Just the two proven files. No package.json / npm install — the strand has no dependencies.
