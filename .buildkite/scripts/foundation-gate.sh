@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Buildkite step foundation-gate: replaces GitHub Actions foundation-gate.yml `gate`, which calls the
 # inlined _checks.yml jobs `checks` (secret scan, line count), `skill-validate` and `verify-routes`.
-# The gates are the verbatim `run:` bodies under .buildkite/gates/ (see lib/common.sh for the contract).
+# Its gates are under .buildkite/gates/ (see lib/common.sh for the contract). They are stricter copies of the
+# GitHub `run:` bodies: the README lists each difference.
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 bk_require_buildkite
@@ -29,4 +30,6 @@ else
 fi
 
 bk_gate 'verify-routes: URL convention gate' checks.verify-routes.02-url-convention-gate.gate
+# Plants faults in a temporary folder, so that a gate that stops working is noticed.
+if bash .buildkite/scripts/gates-selftest.sh; then :; else bk_gate_fail 'gates self-test'; fi
 bk_gates_summary

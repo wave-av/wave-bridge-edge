@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Verbatim `run:` body of GitHub Actions step
+# From GitHub Actions step
 #   go-lint.yml / job go-lint / step [3] "(unnamed; matrix.dir containers/ndi/adapter)"
-# at wave-av/wave-bridge-edge 698f7f7509c9. Do not edit by hand: re-extract from the workflow (see .buildkite/README.md).
+# at wave-av/wave-bridge-edge 698f7f7509c9, changed here to fail when a tool fails. See .buildkite/README.md.
 # gh-shell: default
 # gh-working-directory: containers/ndi/adapter
-# Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>` (GH default shell), or `bash -eo pipefail` when the step set `shell: bash`.
-test -z "$(gofmt -l .)" || { echo 'gofmt needed:'; gofmt -l .; exit 1; }
+# Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>`. Tested by .buildkite/scripts/gates-selftest.sh.
+out=$(gofmt -l .)
+if [ -n "$out" ]; then echo 'gofmt needed:'; echo "$out"; exit 1; fi

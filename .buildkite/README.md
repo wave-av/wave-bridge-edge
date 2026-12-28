@@ -1,9 +1,8 @@
 # wave-bridge-edge on Buildkite (shadow mode)
 
 This directory ports wave-bridge-edge's credential-free GitHub Actions gates to Buildkite, using WAVE's
-shared pipeline templates. Nothing under `.github/` changes. The GitHub workflows stay the gate until the
-Buildkite pipeline has been green for 7 consecutive days. No Buildkite pipeline exists for this repository
-yet; creating one is a separate operator step.
+shared pipeline templates. Nothing under `.github/` changes. The pipeline exists, and its first build
+passed. Its result is not a required check yet.
 
 ## Fork pull requests
 
@@ -22,7 +21,8 @@ and verifies it on the live pipeline. No step in this directory receives a secre
 | `wave-ci.deferred.json` | NOT rendered. Every GitHub job with no running step yet, with the reason and the blocker (`parked_jobs`). |
 | `scripts/<step>.sh` | One script per Buildkite step. Each checks its tools, runs its gates and prints a summary. |
 | `scripts/lib/common.sh` | Strict mode, credential hygiene, the gate runner and the summary. |
-| `gates/*.gate` | The VERBATIM `run:` bodies of the GitHub steps being replaced, named `<workflow>.<job>.<nn>-<step>.gate` (go-lint adds the matrix cell: `go-lint.go-lint.<cell>.<nn>-<step>.gate`). |
+| `scripts/gates-selftest.sh` | Plants faults in a temporary folder and checks that the gates below report them. Runs in `foundation-gate`. |
+| `gates/*.gate` | Except for the eight listed below, the VERBATIM `run:` bodies of the GitHub steps being replaced, named `<workflow>.<job>.<nn>-<step>.gate` (go-lint adds the matrix cell: `go-lint.go-lint.<cell>.<nn>-<step>.gate`). |
 
 ## Why the gates are copies
 
@@ -33,6 +33,16 @@ gh-working-directory:`, the matrix value for go-lint) with the step's literal `e
 NAME=value`; image-content-gate's job-level env). To refresh one, copy the step's `run:` body from the
 workflow unchanged. A failing gate does not stop the others in its step: every gate runs, then the summary
 fails the step if any blocking gate failed.
+
+Eight gates differ from GitHub on purpose, because the originals can pass when a tool fails or miss a case.
+Edit them here, and add a case to `scripts/gates-selftest.sh`:
+
+- Secret scan: a read or filter error fails the gate, a blank allowlist line allows nothing, and the log shows
+  only the file and line.
+- File size: a failing `git` fails the gate, and a last line without a line break counts.
+- Skill frontmatter: a failing `git` fails the gate. Quoted duplicate keys and text after the closing line are found.
+- URL convention: a failing tool or an unreadable file fails the gate. Wildcards and capitals are found.
+- gofmt, for all four adapters: a failing `gofmt` fails the gate.
 
 ## Parity: every GitHub Actions job
 
@@ -101,8 +111,8 @@ for these meanwhile.
 
 ## Credentials
 
-No running step declares or receives a secret. `scripts/lib/common.sh` unsets every credential-shaped
-name before any gate runs.
+No running step declares a secret. The agent hands each job its own token, and `scripts/lib/common.sh` unsets
+that and every other name that matches its credential patterns before any gate runs.
 
 ## Checking a change locally
 
