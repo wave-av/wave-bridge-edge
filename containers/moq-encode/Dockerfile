@@ -9,7 +9,7 @@
 # --enable-libsrt build, which packages don't cover). Mirrors containers/moq/Dockerfile (pure-Node control
 # plane + vendored strand) and containers/srt/egress/Dockerfile (apt-installed media tool, non-root runtime,
 # EXPOSE 8080, ENTRYPOINT node server.mjs) for idioms.
-FROM node:24-bookworm-slim
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
