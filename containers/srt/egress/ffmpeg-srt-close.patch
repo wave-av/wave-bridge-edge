@@ -2,13 +2,15 @@ Send the end of a stream before closing an SRT output.
 
 For ffmpeg n9.0. Without it, ffmpeg closes a non-blocking SRT socket while packets are still queued, and
 libsrt 1.5.7 then drops them: CSndQueue::worker no longer finds the closed socket.
+libsrt also does not resend the very last packet if it is lost, because no later packet reveals the gap. So
+empty MPEG-TS packets follow it until the receiver has acknowledged everything real or the time is up.
 It also logs how many packets libsrt gave up on because they were too late.
 
 diff --git a/libavformat/libsrt.c b/libavformat/libsrt.c
 index c1d93b2..bb5b4db 100644
 --- a/libavformat/libsrt.c
 +++ b/libavformat/libsrt.c
-@@ -608,16 +608,86 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
+@@ -608,16 +608,130 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
      return ret;
  }
  
@@ -27,63 +29,107 @@ index c1d93b2..bb5b4db 100644
 +/* Wait until the peer has acknowledged what is still queued.
 + *
 + * SRTO_LINGER does not do this for the non-blocking sockets used here: srt_close() returns at once and
-+ * libsrt then no longer sends what is still queued. The wait lasts at most s->linger seconds. */
-+static int libsrt_drain(URLContext *h)
++ * libsrt then no longer sends what is still queued. The wait lasts at most s->linger seconds.
++ *
++ * A lost packet is resent when a later one reaches the peer. Nothing follows the last one, so send empty
++ * MPEG-TS packets, which receivers ignore, until only those are left. Packets are acknowledged in order.
++ * This assumes that the stream is MPEG-TS.
++ *
++ * A receiver skips a missing packet, and acknowledges it, once a later one is due. So the empty ones are
++ * marked as due one second after the wait. Keep linger below 29, because SRT's timestamps start over every 71
++ * minutes and receivers prepare for that only 30 seconds ahead.
++ *
++ * If the last packet is resent or slow, the receiver may already sleep until the empty ones are due, and hands
++ * it over only then. *hold_until is set to that time, or to 0 if nothing was resent and the answer came soon. */
++static int libsrt_drain(URLContext *h, int64_t *hold_until)
 +{
 +    SRTContext *s = h->priv_data;
-+    int64_t end;
-+    int left, len;
++    uint8_t empty[188] = { 0x47, 0x1f, 0xff, 0x10 };
++    int64_t start = av_gettime_relative(), now = start, next = start, end = start + s->linger * 1000000LL;
++    int64_t due = srt_time_now() + (s->linger + 1) * 1000000LL;
++    int left, len, nb_empty = 0, never = -1, latency = 0, resent = -1;
++    SRT_TRACEBSTATS stats;
 +
-+    end = av_gettime_relative() + s->linger * 1000000LL;
++    if (srt_bistats(s->fd, &stats, 0, 1) >= 0)
++        resent = stats.pktRetransTotal;
++    memset(empty + 4, 0xff, sizeof(empty) - 4);
 +    while (1) {
 +        len = sizeof(left);
 +        if (srt_getsockopt(s->fd, 0, SRTO_SNDDATA, &left, &len) < 0)
 +            return AVERROR(EIO);
-+        if (!left)
++        if (left <= nb_empty)
 +            break;
 +        if (srt_getsockstate(s->fd) != SRTS_CONNECTED) {
 +            av_log(h, AV_LOG_ERROR, "The connection ended before the peer acknowledged everything\n");
 +            return AVERROR(EIO);
 +        }
-+        if (av_gettime_relative() >= end) {
++        now = av_gettime_relative();
++        if (now >= end) {
 +            av_log(h, AV_LOG_ERROR, "The peer did not acknowledge the last packets\n");
 +            return AVERROR(ETIMEDOUT);
 +        }
 +        if (ff_check_interrupt(&h->interrupt_callback))
 +            return AVERROR_EXIT;
++        if (now >= next) {
++            SRT_MSGCTRL ctrl = srt_msgctrl_default;
++            ctrl.srctime = due;
++            /* Sending can make libsrt give up on late packets and count them as acknowledged. Not here. */
++            if (srt_setsockopt(s->fd, 0, SRTO_SNDDROPDELAY, &never, sizeof(never)) >= 0 &&
++                srt_sendmsg2(s->fd, empty, sizeof(empty), &ctrl) > 0)
++                nb_empty++;
++            next = now + 100000;
++        }
 +        av_usleep(5000);
 +    }
++
++    len = sizeof(latency);
++    srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len); /* 0 if it fails, so that the hold notices. */
++    if (nb_empty && (srt_bistats(s->fd, &stats, 0, 1) < 0 || stats.pktRetransTotal != resent ||
++                     av_gettime_relative() - start + 100000 > latency * 1000LL))
++        *hold_until = end + 1500000 + latency * 1000LL;
 +    return 0;
 +}
 +
 +/* The peer holds received packets for its latency and can drop them when the connection closes. Leave it
-+ * that time. */
-+static void libsrt_hold(URLContext *h)
++ * that time, or until hold_until if that is set. */
++static int libsrt_hold(URLContext *h, int64_t hold_until)
 +{
 +    SRTContext *s = h->priv_data;
 +    const int64_t max_hold = 30 * 1000000LL;
 +    int64_t end;
 +    int latency, len = sizeof(latency);
 +
-+    if (srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len) < 0)
-+        return;
-+    end = av_gettime_relative() + FFMIN((latency + 100) * 1000LL, max_hold);
++    if (hold_until)
++        end = hold_until;
++    else if (srt_getsockopt(s->fd, 0, SRTO_PEERLATENCY, &latency, &len) < 0)
++        return 0;
++    else
++        end = av_gettime_relative() + FFMIN((latency + 100) * 1000LL, max_hold);
 +    while (av_gettime_relative() < end && srt_getsockstate(s->fd) == SRTS_CONNECTED &&
 +           !ff_check_interrupt(&h->interrupt_callback))
 +        av_usleep(5000);
++    if (hold_until && av_gettime_relative() < end) {
++        av_log(h, AV_LOG_ERROR, "The connection ended before the peer acknowledged everything in time\n");
++        return AVERROR(EIO);
++    }
++    return 0;
 +}
 +
  static int libsrt_close(URLContext *h)
  {
      SRTContext *s = h->priv_data;
++    struct linger off = { 0 };
++    int64_t hold_until = 0;
 +    int ret = 0;
 +
 +    if (h->flags & AVIO_FLAG_WRITE) {
 +        if (s->linger > 0)
-+            ret = libsrt_drain(h);
++            ret = libsrt_drain(h, &hold_until);
 +        libsrt_log_dropped(h); /* before the hold: a peer that leaves during it makes the count unreadable. */
 +        if (s->linger > 0 && ret >= 0)
-+            libsrt_hold(h);
++            ret = libsrt_hold(h, hold_until);
++        /* The wait is over. Do not let libsrt wait again for empty packets. */
++        srt_setsockopt(s->fd, 0, SRTO_LINGER, &off, sizeof(off));
 +    }
  
      srt_epoll_release(s->eid);

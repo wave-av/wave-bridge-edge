@@ -52,7 +52,7 @@ const LATENCY_US = 1_000_000;
 // The ffmpeg options that set the latency of what we send. A caller who uses one has made a choice.
 // rcvlatency is not one of them: it only covers data coming back to us.
 const LATENCY_OPTIONS = ['latency', 'tsbpddelay', 'peerlatency'];
-const MAX_LINGER_SECONDS = 60;
+const MAX_LINGER_SECONDS = 25; // the limit is explained in ffmpeg-srt-close.patch.
 
 /** A positive duration from the environment that setTimeout can hold, else the default. */
 function envMs(name, fallback) {
