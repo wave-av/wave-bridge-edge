@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format is based on
 - `/soak?out=` in the MoQ container takes a plain file name and writes only to `wave-soak` in
   the temporary folder. Before, it wrote to any path. The public worker never calls `/soak`.
   `SOAK_OUT`, which the operator sets, still takes any path.
+- A malformed address, such as `GET //`, no longer ends the MoQ container's server. It answers 400.
 
 ### Fixed
 

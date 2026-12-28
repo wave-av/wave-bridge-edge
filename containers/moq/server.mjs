@@ -16,7 +16,7 @@ import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { constants, mkdirSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -167,6 +167,14 @@ const SOAK_MAX_SECONDS = 3600; // safety cap so a soak request can't run unbound
 // The caller picks the name in /soak?out=NAME, so it must be a plain file name and lands only in this folder.
 const SOAK_DIR = join(tmpdir(), 'wave-soak');
 const SOAK_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+// No link is followed, and a named pipe fails at once instead of blocking the server.
+const SOAK_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+function soakPath(name) {
+  mkdirSync(SOAK_DIR, { recursive: true, mode: 0o700 });
+  const folder = lstatSync(SOAK_DIR);
+  if (!folder.isDirectory() || folder.uid !== process.getuid()) throw new Error(`${SOAK_DIR} is not a folder of this user`);
+  return join(SOAK_DIR, name);
+}
 const SOAK_TRACKS = {
   a0: { label: 'audio', unitBytes: 200, rate: 50 },   // 200B @ 50/sec
   v0: { label: 'video', unitBytes: 20 * 1024, rate: 15 }, // 20KB @ 15/sec
@@ -315,7 +323,14 @@ async function runSoak(seconds, outPath, flag = 'w') {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://container');
+  let url;
+  try {
+    url = new URL(req.url, 'http://container');
+  } catch { // such as `GET //`, which would otherwise end the process
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'BAD_REQUEST', service: 'wave-moq-bridge' }));
+    return;
+  }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, service: 'wave-moq-bridge', stage: 'live', relay: RELAY }));
@@ -350,9 +365,7 @@ const server = http.createServer(async (req, res) => {
       if (name === null) {
         receipt = await runSoak(seconds, process.env.SOAK_OUT ?? null); // set by the operator, so any path is fine
       } else {
-        mkdirSync(SOAK_DIR, { recursive: true, mode: 0o700 });
-        const { O_WRONLY, O_CREAT, O_TRUNC, O_NOFOLLOW } = constants;
-        receipt = await runSoak(seconds, join(SOAK_DIR, name), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW);
+        receipt = await runSoak(seconds, soakPath(name), SOAK_FLAGS);
       }
       res.writeHead(receipt.ok ? 200 : 502, { 'content-type': 'application/json' });
       res.end(JSON.stringify(receipt));

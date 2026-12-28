@@ -23,7 +23,7 @@
 // locally without a live Cloudflare account. wave-bridge-edge has NEITHER of those; its
 // wrangler.toml audited clean of remote-credential-only bindings. Instead it declares TWO
 // `[[containers]]` blocks (MoqContainer, SrtContainer) whose images ARE buildable fully locally
-// via Docker (verified: `wrangler dev` on the UNMODIFIED wrangler.toml boots clean with zero CF
+// via Docker (verified: `wrangler dev --enable-containers` boots clean with zero CF
 // credentials, Docker builds both images, "Ready on" prints) — so containers are not a
 // credential problem here. They are a BUDGET problem: containers/srt/egress/Dockerfile compiles
 // ffmpeg n8.1.1 and libsrt v1.5.5 FROM SOURCE (git clone + `./configure && make`) on every
@@ -44,7 +44,8 @@
 // (out of scope — that's `wrangler deploy --dry-run` / `npm run check` plus deploy.yml's own
 // real container build, not this gate's job).
 //
-// Verified locally 2026-09-01 (see PR description for the full transcript): (a) the UNMODIFIED
+// Verified locally 2026-09-01, before wrangler.toml set `[dev] enable_containers = false` (see PR
+// description for the full transcript): (a) the UNMODIFIED
 // wrangler.toml boots clean via `wrangler dev` with zero CF credentials — Docker builds both
 // container images and "Ready on" prints, proving neither container binding is a credential
 // problem; (b) the STRIPPED derived config also boots clean, with NO Docker build at all (far
@@ -125,7 +126,7 @@ function writeDerivedConfig() {
       "# Identical to the deployed wrangler.toml except the [[containers]] and\n" +
       "# [[durable_objects.bindings]] tables, which are stripped so `wrangler dev` boots without\n" +
       "# invoking Docker at all (see this script's header comment: this is a CI-budget decision,\n" +
-      "# not a credential one — the unmodified wrangler.toml also boots fully local with zero\n" +
+      "# not a credential one — with --enable-containers, wrangler.toml also boots fully local with zero\n" +
       "# Cloudflare credentials, it just costs a multi-minute Docker build of ffmpeg/libsrt from\n" +
       "# source). [[migrations]] is untouched — it only registers DO class names, which this\n" +
       "# repo's own wrangler.toml already does for its unbound NDI/OMT/FFmpeg container classes.\n" +
