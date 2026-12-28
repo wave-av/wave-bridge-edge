@@ -126,8 +126,13 @@ async function withServer(run) {
       },
     });
   } finally {
-    srv.kill('SIGKILL');
-    rmSync(dir, { recursive: true, force: true });
+    if (srv.exitCode === null && srv.signalCode === null) {
+      const ended = once(srv, 'exit');
+      srv.kill('SIGKILL');
+      await ended;
+    }
+    // The stand-ins end just after the server and may still write here, so the folder can fill up again.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
