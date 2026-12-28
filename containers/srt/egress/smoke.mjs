@@ -87,8 +87,8 @@ for (const [name, frames, extra] of [
 // SRT passes through this relay. With "last" it holds each new data packet until a later one arrives, so that the
 // very last one is lost once. "resends" also loses it every time it is resent, and "late" does so for one second.
 // A number loses that packet once and delays everything by 50 ms each way. "empties" loses only the empty
-// MPEG-TS packets (PID 0x1fff) that ffmpeg sends after the end. The number of packets differs from push to push, so
-// counting would not find the last one.
+// MPEG-TS packets (PID 0x1fff) that ffmpeg sends after the end. "setup" delays only the caller's connection requests, by
+// 600 ms each. The number of packets differs from push to push, so counting would not find the last one.
 function relay(from, to, lose) {
   const seen = { real: 0, empty: 0, resent: 0 };
   const front = dgram.createSocket('udp4');
@@ -99,6 +99,10 @@ function relay(from, to, lose) {
   back.on('message', (m) => later(() => { if (sender && open) front.send(m, sender.port, sender.address); }));
   front.on('message', (m, peer) => {
     sender = peer;
+    if (lose === 'setup' && m.length >= 16 && m.readUInt16BE(0) === 0x8000) { // an SRT handshake packet
+      setTimeout(() => { if (open) back.send(m, to, ip); }, 600);
+      return;
+    }
     if (m.length > 16 && !(m[0] & 0x80)) {
       const resent = m[4] & 0x04;
       if (m.length === 16 + 188 && m[17] === 0x1f && m[18] === 0xff) {
@@ -159,6 +163,8 @@ function relay(from, to, lose) {
     run('last picture of a slow silent clip lost', 1000, slowPackets, '&linger=2', (x) => fine(x) && x.real === slowPackets && x.resent > 0, 'slow'),
     // The clip takes 8 s. Only lost empty packets are no reason to wait 20 s more.
     run('empty packets lost', 1000, 'empties', '&linger=20', (x) => fine(x) && x.s < 20),
+    // The receiver starts its clock when the connection request arrives, so it plays everything later.
+    ...[500, 1000].map((ms) => run('slow connection setup', ms, 'setup', '', fine)),
   ]);
 }
 

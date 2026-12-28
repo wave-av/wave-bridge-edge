@@ -185,7 +185,8 @@ function droppedPackets(stderr, code) {
 }
 
 /** How long a push may go without new bytes. ffmpeg is silent while it lingers, so that wait is added. The
- *  wait for the receiver's latency (up to 30 s) is not, so keep SRT_STALL_TIMEOUT_MS above it.
+ *  wait for the receiver's latency is not. It is normally at most 30 s plus the time the connection took, and
+ *  longer when the end was resent (see README.md), so keep SRT_STALL_TIMEOUT_MS above it.
  *  A gap in the recording's timestamps also sends nothing, so a longer gap than this ends the push. */
 function stallLimitMs(dest) {
   return STALL_TIMEOUT_MS + Number(optionValues(dest, 'linger')[0]) * 1000;
