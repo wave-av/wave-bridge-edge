@@ -67,5 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /usr/local/lib/ /usr/local/lib/
 COPY --from=builder /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 RUN ldconfig
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin wave
 EXPOSE 8080/tcp
+USER wave
 ENTRYPOINT ["/usr/local/bin/ffmpeg"]

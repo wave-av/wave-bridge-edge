@@ -61,7 +61,7 @@ RUN ./configure \
 
 # ---- runtime: node control plane (server.mjs) + the ffmpeg/libsrt sender it spawns.
 # node:24-bookworm-slim shares bookworm's libc/libssl with the builder above (no cross-release ABI drift).
-FROM node:24-bookworm-slim
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates libssl3 libx264-164 \
     && rm -rf /var/lib/apt/lists/*
