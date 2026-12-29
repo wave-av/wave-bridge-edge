@@ -67,6 +67,13 @@ GIT_SHA = "unset"
 [dev]
 enable_containers = false
 
+# Requests per organization to the routes that start a container (src/auth.ts). Cloudflare counts per
+# location. `period` can only be 10 or 60 seconds. Without this binding those routes answer 503.
+[[ratelimits]]
+name = "BRIDGE_RATE_LIMITER"
+namespace_id = "263148"
+simple = { limit = 10, period = 60 }
+
 # MoQ container binding — LIVE (WB-6 / E4). The one strand that genuinely runs hosted: CF Containers
 # have no public UDP ingress, but the MoQ strand reaches the relay over an OUTBOUND WebSocket, which
 # works from inside a container. The image (containers/moq) runs the PROVEN strand verbatim and

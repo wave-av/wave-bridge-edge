@@ -20,7 +20,8 @@
 //
 // Trust model: bridge.wave.online sits BEHIND the WAVE API gateway. The gateway runs
 // authorize → scope(playout:read|playout:write) → entitlement → meter, then forwards with x-wave-org /
-// x-wave-tier attribution headers. This worker is the origin; it makes NO access decision of its own.
+// x-wave-tier attribution headers. A request can also arrive here directly,
+// so forwardToContainer (srt.ts) asks the gateway about the caller's key before it touches a container.
 
 import { type BridgeEnv, bindingPresent, forwardToContainer } from "./srt";
 
@@ -61,15 +62,15 @@ function notActivatedBody(method: string) {
 /**
  * Handle /playout/* requests — the RECORDED-first file→transport playout stage.
  *
- * - Activated (flag ON + FFMPEG_BRIDGE bound): forward verbatim to the transcode container. This branch
+ * - Activated (flag ON + FFMPEG_BRIDGE bound): forward a keyed request to the transcode container. This branch
  *   is the spec'd SHAPE; it is unreachable today (no binding) so it cannot fabricate a playout.
  * - Not activated (the only real state today): honest typed 501 + Retry-After.
  */
 export async function handlePlayout(request: Request, env: BridgeEnv): Promise<Response> {
 	if (ffmpegActivated(env)) {
 		// SHAPE: hand the request to the ffmpeg transcode container via getContainer (the MoQ pattern).
-		// Inert until the image + CF Containers land. The gateway has authorized/scoped/metered upstream.
-		return forwardToContainer(env.FFMPEG_BRIDGE!, request);
+		// Inert until the image + CF Containers land. It refuses a caller without a key.
+		return forwardToContainer(env.FFMPEG_BRIDGE!, request, env, "playout", PLAYOUT_SCOPES);
 	}
 	return Response.json(notActivatedBody(request.method), {
 		status: 501,

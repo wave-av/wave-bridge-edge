@@ -11,10 +11,11 @@
 //   (e) /health and /llms.txt are unaffected; /llms.txt is honest that SRT/NDI stay 501.
 
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker";
 import { __testing } from "../src/moq";
 import type { MoqEnv } from "../src/moq";
+import { confirmKey, keyHeaders, openLimiter } from "./caller";
 
 // Mock the CF Containers helper so the activated-forward path is testable without a real DO runtime.
 const containerFetch = vi.fn(async (r: Request) => {
@@ -30,7 +31,12 @@ vi.mock("@cloudflare/containers", () => ({
 }));
 
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
-const baseEnv = env as unknown as MoqEnv;
+const baseEnv: MoqEnv = { ...(env as unknown as MoqEnv), BRIDGE_RATE_LIMITER: openLimiter };
+
+// The container-bound cases below are about forwarding, so their caller holds a key the gateway confirms.
+// The caller check itself is covered in bridge-auth.spec.ts.
+const keyed = (url: string) => new Request(url, { headers: keyHeaders });
+beforeEach(() => confirmKey(["moq:read"]));
 
 async function call(req: Request, overrides: Partial<MoqEnv> = {}): Promise<Response> {
 	return worker.fetch(req, { ...baseEnv, ...overrides } as WorkerEnv);
@@ -39,7 +45,10 @@ async function call(req: Request, overrides: Partial<MoqEnv> = {}): Promise<Resp
 // A binding is "present" when it exposes idFromName (what moqActivated checks). Minimal stub.
 const boundEnv = { MOQ_BRIDGE: { idFromName: () => ({}) } as unknown as MoqEnv["MOQ_BRIDGE"] };
 
-afterEach(() => containerFetch.mockClear());
+afterEach(() => {
+	containerFetch.mockClear();
+	vi.unstubAllGlobals();
+});
 
 describe("MoQ /bridge — honest 501 when the container is not bound", () => {
 	it("GET /bridge with no MOQ_BRIDGE returns 501 not_activated, moq:read scope, Retry-After, nothing live", async () => {
@@ -68,7 +77,7 @@ describe("MoQ /bridge — honest 501 when the container is not bound", () => {
 
 describe("MoQ /bridge — forwards to the container when bound (the real hosted path)", () => {
 	it("forwards to the container and passes its receipt through with 200", async () => {
-		const res = await call(new Request("https://bridge.wave.online/bridge?n=50"), boundEnv);
+		const res = await call(keyed("https://bridge.wave.online/bridge?n=50"), boundEnv);
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as Record<string, unknown>;
 		expect(body.service).toBe("wave-moq-bridge");
@@ -80,7 +89,7 @@ describe("MoQ /bridge — forwards to the container when bound (the real hosted 
 	});
 
 	it("bounds the round-trip size at the edge (n=99999 → clamped to 1000)", async () => {
-		await call(new Request("https://bridge.wave.online/bridge?n=99999"), boundEnv);
+		await call(keyed("https://bridge.wave.online/bridge?n=99999"), boundEnv);
 		const forwarded = new URL((containerFetch.mock.calls[0][0] as Request).url);
 		expect(forwarded.searchParams.get("n")).toBe("1000");
 	});
@@ -94,7 +103,7 @@ describe("MoQ /bridge — honest 503 backpressure on pool exhaustion (never a ra
 				{ status: 500 },
 			),
 		);
-		const res = await call(new Request("https://bridge.wave.online/bridge?n=1"), boundEnv);
+		const res = await call(keyed("https://bridge.wave.online/bridge?n=1"), boundEnv);
 		expect(res.status).toBe(503);
 		expect(res.headers.get("retry-after")).toBe(String(__testing.MOQ_UNAVAILABLE_RETRY_AFTER_SECONDS));
 		const body = (await res.json()) as Record<string, unknown>;
@@ -107,7 +116,7 @@ describe("MoQ /bridge — honest 503 backpressure on pool exhaustion (never a ra
 		containerFetch.mockImplementationOnce(async () => {
 			throw new Error("container failed to start");
 		});
-		const res = await call(new Request("https://bridge.wave.online/bridge?n=1"), boundEnv);
+		const res = await call(keyed("https://bridge.wave.online/bridge?n=1"), boundEnv);
 		expect(res.status).toBe(503);
 		expect(((await res.json()) as Record<string, unknown>).error).toBe("MOQ_BRIDGE_UNAVAILABLE");
 	});
@@ -116,7 +125,7 @@ describe("MoQ /bridge — honest 503 backpressure on pool exhaustion (never a ra
 		containerFetch.mockImplementationOnce(async () =>
 			Response.json({ ok: false, service: "wave-moq-bridge", missing: 5 }, { status: 502 }),
 		);
-		const res = await call(new Request("https://bridge.wave.online/bridge?n=5"), boundEnv);
+		const res = await call(keyed("https://bridge.wave.online/bridge?n=5"), boundEnv);
 		expect(res.status).toBe(502); // passed straight through — a real app receipt, not exhaustion
 		expect(((await res.json()) as Record<string, unknown>).ok).toBe(false);
 	});

@@ -10,6 +10,7 @@
 // never fabricates a round-trip. No flag flip can make an absent container answer.
 import { Container, getContainer } from '@cloudflare/containers';
 import { resolvePoolSize, poolContainerId, isContainerStartFailure } from '@wave-av/container-pool';
+import { refuseWithoutKey, type CallerCheckEnv } from './auth';
 
 /** Durable-Object-backed container running containers/moq/server.mjs (the proven MoQ strand). */
 export class MoqContainer extends Container<MoqEnv> {
@@ -29,7 +30,7 @@ export class MoqContainer extends Container<MoqEnv> {
   };
 }
 
-export interface MoqEnv {
+export interface MoqEnv extends CallerCheckEnv {
   /** CF Container binding for the hosted MoQ strand. Present once the [[containers]] block is
    *  provisioned on a CF-Containers-enabled account; absent → honest typed 501. */
   MOQ_BRIDGE?: DurableObjectNamespace<MoqContainer>;
@@ -44,11 +45,13 @@ export interface MoqEnv {
   /** Durable org bearer (Worker SECRET, set via `wrangler secret put`) the strand presents to the gateway
    *  mint endpoint. Env-only, never logged, never sent to the relay. Absent → join mode fail-closes. */
   WAVE_MOQ_TOKEN?: string;
-  /** Gateway origin that mints the join-token. Defaults to https://api.wave.online. */
+  /** Gateway origin that checks caller keys (src/auth.ts) and mints the join-token. Must be https.
+   *  Defaults to https://api.wave.online. */
   WAVE_MOQ_GATEWAY?: string;
 }
 
 const MOQ_SCOPES = { read: 'moq:read', write: 'moq:write' } as const;
+const requiredScope = (method: string) => (method === 'GET' || method === 'HEAD' ? MOQ_SCOPES.read : MOQ_SCOPES.write);
 /** A bounded round-trip is a few seconds; absence is an account/plan gate, not a transient blip. */
 const MOQ_RETRY_AFTER_SECONDS = 3600;
 /** Transient pool-exhaustion / cold-start failure clears in seconds — not the account-gate horizon. */
@@ -111,15 +114,16 @@ function notActivatedBody(method: string) {
     status: 'not_activated',
     metered: false,
     live: false,
-    required_scope: method === 'GET' || method === 'HEAD' ? MOQ_SCOPES.read : MOQ_SCOPES.write,
+    required_scope: requiredScope(method),
     blockers: ['provision the [[containers]] MOQ_BRIDGE binding on a CF-Containers-enabled account'],
     docs: 'https://bridge.wave.online/llms.txt',
   };
 }
 
 /**
- * Handle /bridge (and /bridge/*). When the MoQ container is bound, forward verbatim to it: the
- * container runs the proven strand and round-trips through the live relay, returning the receipt.
+ * Handle /bridge (and /bridge/*). When the MoQ container is bound, a caller whose key the gateway confirms
+ * is forwarded to it: the container runs the proven strand and round-trips through the live relay,
+ * returning the receipt. Anyone else is refused before the container is touched (src/auth.ts, #148).
  * When unbound, honest typed 501 — no fabricated transport.
  */
 export async function handleMoqBridge(request: Request, env: MoqEnv): Promise<Response> {
@@ -129,9 +133,13 @@ export async function handleMoqBridge(request: Request, env: MoqEnv): Promise<Re
       headers: { 'retry-after': String(MOQ_RETRY_AFTER_SECONDS), 'cache-control': 'no-store' },
     });
   }
-  const url = new URL(request.url);
+  const refusal = await refuseWithoutKey(request, env, 'moq', MOQ_SCOPES);
+  if (refusal) return refusal;
   // Bound the round-trip size at the edge too (defence in depth; the container also caps at 1000).
-  const n = Math.max(1, Math.min(1000, Number(url.searchParams.get('n') ?? 100)));
+  // Anything that is not a finite number becomes 100: NaN passes min/max, and the container's wait for
+  // NaN objects never ends.
+  const asked = Number(new URL(request.url).searchParams.get('n') ?? 100);
+  const n = Number.isFinite(asked) ? Math.max(1, Math.min(1000, Math.trunc(asked))) : 100;
   // Route onto the warm pool so warm instances are reused and the pool cap (max_instances) is never
   // exceeded. A random-per-call id here leaks a fresh cold instance every request → pool exhaustion →
   // "Maximum number of running container instances exceeded". Pool size is env-tunable (scale knob).

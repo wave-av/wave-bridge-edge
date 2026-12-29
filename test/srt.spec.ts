@@ -12,10 +12,11 @@
 //   (e) Other protocols still get the generic BRIDGE_NOT_IMPLEMENTED 501; health/llms.txt unaffected.
 
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker";
 import { __testing } from "../src/srt";
 import type { BridgeEnv } from "../src/srt";
+import { confirmKey, keyHeaders, openLimiter } from "./caller";
 
 // Mock the CF Containers helper so the activated-forward path (getContainer(ns,id).fetch()) is testable
 // without a real DO runtime — mirrors test/moq.spec.ts. A "bound" binding is one exposing idFromName.
@@ -26,11 +27,15 @@ vi.mock("@cloudflare/containers", () => ({
 }));
 
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
-const baseEnv = env as unknown as BridgeEnv;
+const baseEnv: BridgeEnv = { ...(env as unknown as BridgeEnv), BRIDGE_RATE_LIMITER: openLimiter };
 /** Minimal DurableObjectNamespace stub — present when it exposes idFromName (what bindingPresent checks). */
 const boundBinding = { idFromName: () => ({}) } as unknown as NonNullable<BridgeEnv["SRT_BRIDGE"]>;
 
-afterEach(() => containerFetch.mockClear());
+beforeEach(() => confirmKey());
+afterEach(() => {
+	containerFetch.mockClear();
+	vi.unstubAllGlobals();
+});
 
 async function call(req: Request, overrides: Partial<BridgeEnv> = {}): Promise<Response> {
 	return worker.fetch(req, { ...baseEnv, ...overrides } as WorkerEnv);
@@ -87,8 +92,8 @@ describe("SRT forward shape — fail-closed, never fabricates transport", () => 
 		expect(containerFetch).not.toHaveBeenCalled();
 	});
 
-	it("flag ON + real binding present → forwards verbatim to the container (shape works, no lie)", async () => {
-		const inbound = new Request("https://bridge.wave.online/srt/play", { method: "POST" });
+	it("flag ON + real binding present → forwards a keyed call to the container (shape works, no lie)", async () => {
+		const inbound = new Request("https://bridge.wave.online/srt/play", { method: "POST", headers: keyHeaders });
 		const res = await call(inbound, { BRIDGE_FORWARD_ENABLED: "true", SRT_BRIDGE: boundBinding });
 		expect(res.status).toBe(200);
 		expect(await res.text()).toBe("forwarded:POST");
@@ -104,7 +109,7 @@ describe("SRT forward — honest 503 backpressure on pool exhaustion (never a ra
 				{ status: 500 },
 			),
 		);
-		const res = await call(new Request("https://bridge.wave.online/srt"), {
+		const res = await call(new Request("https://bridge.wave.online/srt", { headers: keyHeaders }), {
 			BRIDGE_FORWARD_ENABLED: "true",
 			SRT_BRIDGE: boundBinding,
 		});
@@ -120,7 +125,7 @@ describe("SRT forward — honest 503 backpressure on pool exhaustion (never a ra
 		containerFetch.mockImplementationOnce(async () => {
 			throw new Error("container failed to start");
 		});
-		const res = await call(new Request("https://bridge.wave.online/srt"), {
+		const res = await call(new Request("https://bridge.wave.online/srt", { headers: keyHeaders }), {
 			BRIDGE_FORWARD_ENABLED: "true",
 			SRT_BRIDGE: boundBinding,
 		});

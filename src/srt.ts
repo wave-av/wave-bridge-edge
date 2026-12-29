@@ -13,7 +13,8 @@
 //
 // Trust model (see threat-model.md): bridge.wave.online sits BEHIND the WAVE API gateway. The gateway runs
 // authorize → scope(srt:read|srt:write) → entitlement → meter, then forwards with x-wave-org /
-// x-wave-tier attribution headers. This worker is the origin; it makes NO access decision of its own.
+// x-wave-tier attribution headers. A request can also arrive here directly,
+// so forwardToContainer (srt.ts) asks the gateway about the caller's key before it touches a container.
 //
 // BINDING SHAPE (task #134): every container binding here is a Durable-Object-backed CF Container — the
 // SAME shape the live MoQ strand uses (src/moq.ts). The binding is a `DurableObjectNamespace<X>`, reached
@@ -22,8 +23,9 @@
 import { getContainer } from "@cloudflare/containers";
 import { resolvePoolSize, poolContainerId, isContainerStartFailure, DEFAULT_POOL_SIZE } from "@wave-av/container-pool";
 import type { SrtContainer, FfmpegContainer, NdiContainer, OmtContainer } from "./containers";
+import { refuseWithoutKey, type CallerCheckEnv } from "./auth";
 
-export interface BridgeEnv {
+export interface BridgeEnv extends CallerCheckEnv {
 	/** Deploy commit sha, stamped per-deploy via the CI var override (deploy.yml). Echoed on
 	 *  /health so CI's post-deploy verify step can prove the live worker matches this run. */
 	GIT_SHA?: string;
@@ -92,16 +94,24 @@ function srtUnavailableResponse(): Response {
 
 /** Forward a request to a container behind a DurableObjectNamespace, the MoQ way: a bounded warm pool of
  *  stable shard ids (mirrors src/moq.ts's forward path) — never a fresh instance per call. The caller has
- *  already proven the binding is present (`bindingPresent`) and the flag is on. */
+ *  already proven the binding is present (`bindingPresent`) and the flag is on. A request without a key the
+ *  gateway confirms is refused here, before any container is touched, and the key is not passed on. */
 export async function forwardToContainer(
 	ns: DurableObjectNamespace<SrtContainer | FfmpegContainer | NdiContainer | OmtContainer>,
 	request: Request,
+	env: CallerCheckEnv,
+	protocol: string,
+	scopes: { read: string; write: string },
 	poolSize: number = DEFAULT_POOL_SIZE,
 ): Promise<Response> {
+	const refusal = await refuseWithoutKey(request, env, protocol, scopes);
+	if (refusal) return refusal;
+	const forwarded = new Request(request);
+	forwarded.headers.delete("authorization");
 	const container = getContainer(ns, poolContainerId("srt-bridge", poolSize));
 	let res: Response;
 	try {
-		res = await container.fetch(request);
+		res = await container.fetch(forwarded);
 	} catch {
 		return srtUnavailableResponse();
 	}
@@ -144,15 +154,15 @@ function notActivatedBody(method: string) {
 /**
  * Handle /srt/* requests.
  *
- * - Activated (flag ON + SRT_BRIDGE bound): forward verbatim to the container. This branch is the
+ * - Activated (flag ON + SRT_BRIDGE bound): forward a keyed request to the container. This branch is the
  *   spec'd SHAPE; it is unreachable today (no binding) so it cannot fabricate a stream.
  * - Not activated (the only real state today): honest typed 501 + Retry-After.
  */
 export async function handleSrt(request: Request, env: BridgeEnv): Promise<Response> {
 	if (srtActivated(env)) {
 		// SHAPE: hand the request to the SRT container via getContainer (the MoQ pattern). Inert until the
-		// image + CF Containers land. The gateway has already authorized/scoped/metered upstream — pure forward.
-		return forwardToContainer(env.SRT_BRIDGE!, request, resolvePoolSize(env.SRT_POOL_SIZE));
+		// image + CF Containers land. It refuses a caller without a key.
+		return forwardToContainer(env.SRT_BRIDGE!, request, env, "srt", SRT_SCOPES, resolvePoolSize(env.SRT_POOL_SIZE));
 	}
 	return Response.json(notActivatedBody(request.method), {
 		status: 501,
