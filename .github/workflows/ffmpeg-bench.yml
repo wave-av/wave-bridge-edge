@@ -2,7 +2,7 @@ name: ffmpeg-bench
 
 # ADVISORY A/B benchmark gate for FFmpeg container changes.
 #
-# Wired per governance/plans/ffmpeg9-lei/E3-MEASURE.md P4 (wave-conformance#49): the P2/P3 work
+# Wired per an internal measurement plan: earlier work
 # established that this repo's runners show enough host-noise variance (Welch p=0.92 on a control
 # arm) that a strict pass/fail threshold on N=3 CI-runner samples would be indistinguishable from
 # scheduling luck. This job is ADVISORY ONLY in v1 — it posts medians+spread for a human to read,
@@ -219,7 +219,7 @@ jobs:
             echo "## ffmpeg A/B bench — ADVISORY (no pass/fail threshold in v1)"
             echo
             echo "N=3 smoke subset. Reported as medians + spread only — this repo's CI runners"
-            echo "show enough host-noise variance (see wave-conformance#49 / E3-P3: a control-arm"
+            echo "show enough host-noise variance (from earlier measurements: a control-arm"
             echo "Welch test on N=5 came back p=0.92) that a hard threshold on N=3 would be"
             echo "indistinguishable from scheduling luck. Read the numbers; don't auto-gate on them."
             echo

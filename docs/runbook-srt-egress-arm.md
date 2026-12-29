@@ -80,4 +80,4 @@ to activate); re-comment the binding for the hard stop.
 - `src/egress.ts` — `selectEgress` / `selectRecordedPlayout` (the seam this arms).
 - `containers/srt/egress/{server.mjs,Dockerfile}` — the scaffold this runbook turns into a real sender.
 - `containers/moq/` — the proven hosted-container pattern this mirrors.
-- `~/.claude/plans/realtime-recording-dedup/contract-rt-to-bridge-egress.md` — the RECORDED-first ADR.
+- The internal egress contract — the RECORDED-first ADR.

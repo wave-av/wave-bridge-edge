@@ -14,7 +14,7 @@
 //   - The container Go adapter's emit/playout (MoQ/file → SRT/NDI sender) is genuinely net-new and is
 //     DESIGN-ONLY here (see the marker below). P1 builds NO image and touches NO Dockerfile.
 //
-// Source-shape contract: ~/.claude/plans/realtime-recording-dedup/contract-rt-to-bridge-egress.md
+// Source-shape contract: internal egress contract
 // (RECORDED-first: a finalized R2 object the egress container PULLs (outbound GET) → ffmpeg → SRT).
 
 import { handleSrt, type BridgeEnv } from "./srt";
