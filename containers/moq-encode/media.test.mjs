@@ -30,7 +30,7 @@ input.on('data', (d) => {
   for (; acc.length >= 8; acc = acc.subarray(8)) {
     const body = acc.subarray(0, 8);
     if (body.toString() === 'ENCSTOP!') { ${STOP_READING} }
-    if (body.toString() === 'STALLED!') { stall(); return; }
+    if (body.toString() === 'STALLED!') { stall(acc.length - 8); return; }
     if (port) {
       sock.send(Buffer.concat([Buffer.alloc(12), body]), port, '127.0.0.1');
       sock.send(Buffer.concat([Buffer.alloc(12), Buffer.from('CONTROL!')]), Number(port) + 1, '127.0.0.1'); // RTCP
@@ -42,10 +42,10 @@ input.on('data', (d) => {
   }
 });
 input.on('end', () => sock?.close());
-// Stop reading until the file "go" exists, then count the bytes that were waiting.
-function stall() {
+// Stop reading until the file "go" exists, then count the bytes that were waiting. On a busy machine the
+// first of them can arrive together with the signal, so the count starts with those.
+function stall(bytes) {
   const fs = require('node:fs');
-  let bytes = 0;
   input.removeAllListeners('data').pause();
   const timer = setInterval(() => {
     if (!fs.existsSync(__dirname + '/go')) return;
