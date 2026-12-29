@@ -16,7 +16,7 @@ and verifies it on the live pipeline. No step in this directory receives a secre
 
 | path | role |
 |---|---|
-| `pipeline.yml`, `wave-ci.sh` | The template kit's thin uploader and fixed shim, byte-identical to the kit at the pinned commit. Do not edit. |
+| `pipeline.yml`, `wave-ci.sh` | The template kit's thin uploader and fixed shim, copied from the kit. The shim's comments and messages are newer than the pinned commit. Do not edit. |
 | `wave-ci.json` | The settings the uploader renders: template `custom`, the kit pinned to commit 296cc0cf4faf1f06d0acd4c2a767d6c111d2adf3, 4 steps. |
 | `wave-ci.deferred.json` | NOT rendered. Every GitHub job with no running step yet, with the reason and the blocker (`parked_jobs`). |
 | `scripts/<step>.sh` | One script per Buildkite step. Each checks its tools, runs its gates and prints a summary. |
