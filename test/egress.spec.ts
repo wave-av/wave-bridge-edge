@@ -344,6 +344,12 @@ describe("(e) wrangler-inert guard — the seam arms NOTHING", () => {
 		expect(wrangler).toMatch(/^\s*class_name\s*=\s*"SrtContainer"/m);
 	});
 
+	it("the rate limiter the caller check needs is bound (without it every keyed call gets 503)", () => {
+		expect(wrangler).toMatch(
+			/^\[\[ratelimits\]\]\nname = "BRIDGE_RATE_LIMITER"\nnamespace_id = "\d+"\nsimple = \{ limit = 10, period = 60 \}$/m,
+		);
+	});
+
 	it("the NDI_BRIDGE binding stays COMMENTED (inert)", () => {
 		// NDI now mirrors the live MoQ schema (class_name NdiContainer + durable_objects `name = "NDI_BRIDGE"`).
 		// The only occurrence must be inside a comment; no uncommented `name = "NDI_BRIDGE"` at column 0.
