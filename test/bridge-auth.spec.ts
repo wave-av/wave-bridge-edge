@@ -44,7 +44,7 @@ describe("/bridge refuses callers without a usable key", () => {
 		["no Authorization header", {}],
 		["a scheme other than Bearer", { authorization: "Basic dGVzdDp0ZXN0" }],
 		["an empty Bearer value", { authorization: "Bearer " }],
-		["forged gateway headers and no key", { "x-wave-org": "org_test", "x-wave-gateway": "key", "x-wave-scopes": "*" }],
+		["forged gateway headers and no key", { "x-wave-org": "org_test", "x-wave-tier": "enterprise", "x-wave-scopes": "*" }],
 	])("answers 401 to %s and never touches the gateway or the container", async (_name, headers) => {
 		const res = await call({ headers: headers as Record<string, string> });
 		expect(res.status).toBe(401);
