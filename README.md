@@ -1,6 +1,6 @@
 # wave-bridge-edge
 
-**WAVE bridge edge** — a container-based, any-to-any protocol bridge that translates between broadcast transports (SRT, NDI, Dante, OMT) and MoQ. It is Layer 2 (Bridges) of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation/blob/master/frameworks/protocol-plane/README.md).
+**WAVE bridge edge** — a container-based, any-to-any protocol bridge that translates between broadcast transports (SRT, NDI, Dante, OMT) and MoQ. It is Layer 2 (Bridges) of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation-public/blob/main/frameworks/protocol-plane/README.md).
 
 A Cloudflare Worker routes gateway traffic to Cloudflare Containers running native broadcast-protocol binaries.
 
@@ -52,7 +52,7 @@ Worker config is in [`wrangler.toml`](wrangler.toml); container build definition
 
 ## See also
 
-- [Protocol Plane framework](https://github.com/wave-av/wave-foundation/blob/master/frameworks/protocol-plane/README.md)
+- [Protocol Plane framework](https://github.com/wave-av/wave-foundation-public/blob/main/frameworks/protocol-plane/README.md)
 - [threat-model.md](threat-model.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Links

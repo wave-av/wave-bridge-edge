@@ -12,7 +12,7 @@
 # Both layer into the same gateway scope/auth/x402 settle path.
 #
 # ⚠️ LICENSE GATE: NDI SDK redistribution for server-side container use is gated
-# on Vizrt commercial-license clearance (wave-foundation task #142). This
+# on Vizrt commercial-license clearance (tracked internally). This
 # Dockerfile builds the ADAPTER ONLY — NDI Library binary is fetched at runtime
 # from a Vizrt-authorized URL via NDI_SDK_URL once licensing closes.
 #

@@ -35,7 +35,7 @@ routes = [
   { pattern = "bridge.wave.online/egress*", zone_name = "wave.online" },
 ]
 
-# wave-foundation pin — keep in sync with .foundation-version.
+# Shared rules pin — keep in sync with .foundation-version.
 [[unsafe.bindings]]
 type = "plain_text"
 name = "FOUNDATION_VERSION"

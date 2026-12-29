@@ -3,7 +3,7 @@
 // HONESTY CONTRACT — this file deliberately does NOT fabricate transport:
 //   - The NDI bridge runs in a CF Container (containers/ndi) whose Go ADAPTER builds today but whose
 //     `libndi_advanced` runtime is NEVER bundled into the image — Vizrt's redistribution clause is
-//     OPERATOR-GATED behind the NDI Developer Program application (wave-foundation task #169). At
+//     OPERATOR-GATED behind the NDI Developer Program application (tracked internally). At
 //     runtime the container fetches the licensed library from a Vizrt-authorized URL once cleared.
 //   - On top of that, the image is not yet pushed and CF Containers is NOT enabled on the account.
 //     There is therefore NO live NDI endpoint today.
