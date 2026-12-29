@@ -21,20 +21,34 @@ import { listenRtp } from './rtp.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STRAND = join(HERE, 'moq-strand.mjs');
 
+/** Resolves when the publisher has reported that it is connected. */
 const waitReady = (proc, name, ms = 15000) =>
   new Promise((res, rej) => {
     let buf = '';
     const to = setTimeout(() => rej(new Error(`${name} never ready`)), ms);
-    proc.stderr.on('data', (d) => {
-      buf += d;
+    to.unref();
+    proc.stderr?.on('data', (d) => {
+      buf = (buf + d).slice(-8192);
       if (buf.includes('MOQ_STRAND_READY')) {
         clearTimeout(to);
         res();
       }
     });
-    proc.on('exit', (code) => rej(new Error(`${name} exited early (code ${code})`)));
   });
-const tail = (s) => s.trim().split('\n').slice(-6).join(' | ') || '(no stderr)';
+// The publisher can print its relay token, in an address or an error message, and its output is logged.
+// Mask the configured token as written, trimmed and URL-encoded, and any token in an address.
+const TOKEN = process.env.WAVE_MOQ_TOKEN ?? '';
+const TOKEN_FORMS = [...new Set([TOKEN, TOKEN.trim(), encodeURIComponent(TOKEN)])].filter(Boolean);
+const maskToken = (s) => TOKEN_FORMS.reduce((out, form) => out.replaceAll(form, '***'), s);
+/** The last lines a child wrote, for the log. */
+const tail = (s) => maskToken(s).replace(/\b(access_token|join)=[^\s&"']+/g, '$1=***')
+  .trim().split('\n').slice(-6).join(' | ') || '(no stderr)';
+
+// A child that is alive but stops reading must not fill the server's memory. Above this, frames are dropped.
+const MAX_QUEUED = 8 * 1024 * 1024;
+function writeOrDrop(proc, bytes) {
+  if (proc.stdin && proc.stdin.writableLength < MAX_QUEUED) proc.stdin.write(bytes);
+}
 
 /** Frame one body onto a moq-strand pub child's stdin: [u32BE len][body] (moq-strand's own stdin contract). */
 function writeFramed(strandProc, body) {
@@ -42,233 +56,159 @@ function writeFramed(strandProc, body) {
   const out = Buffer.allocUnsafe(4 + buf.length);
   out.writeUInt32BE(buf.length, 0);
   buf.copy(out, 4);
-  try {
-    strandProc.stdin.write(out);
-  } catch {
-    /* pipe closing at teardown — best-effort, drop */
-  }
+  writeOrDrop(strandProc, out);
 }
 
-// Loopback RTP ports for the audio pipeline's ffmpeg->rtp.mjs hop. Simple round-robin over a private
-// ephemeral-ish range; collisions across truly-concurrent spawns in the same window are astronomically
-// unlikely for this container's expected participant counts, and a bind failure surfaces via ffmpeg's
-// stderr tail rather than corrupting another participant's stream.
+// Loopback RTP ports for the audio pipeline's ffmpeg->rtp.mjs hop, handed out in turn. If one is taken,
+// that pipeline fails and its restart gets the next one. Only even ports: ffmpeg sends RTCP to the port above.
 const RTP_PORT_BASE = 15000;
 const RTP_PORT_SPAN = 10000;
 let rtpPortCursor = 0;
 function allocRtpPort() {
   const port = RTP_PORT_BASE + (rtpPortCursor % RTP_PORT_SPAN);
-  rtpPortCursor++;
+  rtpPortCursor += 2;
   return port;
 }
 
-async function spawnAudioPipeline(uid, ns, log) {
-  const track = `a-${uid}`;
-  const port = allocRtpPort();
+// How long a failed pipeline waits before a new frame may start it again, so that a client that keeps
+// sending bad media can't make the server start processes in a tight loop.
+const RESTART_MS = 2000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const pub = spawn('node', [STRAND, 'pub', ns, track], { stdio: ['pipe', 'ignore', 'pipe'] });
-  let pubErr = '';
-  pub.stderr.on('data', (d) => {
-    pubErr += d;
-    if (pubErr.length > 8192) pubErr = pubErr.slice(-8192);
+/**
+ * Start one publisher and one ffmpeg. Rejects if they can't start. If anything breaks later, both are
+ * ended and `onEnd(error)` is called once. No failure in here may reach the process as an unhandled
+ * 'error' event: that would end every other participant's stream too.
+ */
+async function startPipeline(kind, uid, ns, onEnd) {
+  const track = `${kind === 'video' ? 'v' : 'a'}-${uid}`;
+  const procs = [];
+  let sock = null;
+  let stopping = false;
+  let fail;
+  const failed = new Promise((_, rej) => {
+    fail = (e) => { if (!stopping) rej(e); };
   });
-  try {
-    await waitReady(pub, `pub:${track}`);
-  } catch (e) {
-    throw new Error(`${e?.message ?? e} :: strand stderr: ${tail(pubErr)}`);
-  }
-
-  const rtpSock = listenRtp(port, (opusPacket) => writeFramed(pub, opusPacket));
-
-  const ff = spawn(
-    'ffmpeg',
-    [
-      '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', 'pipe:0',
-      '-c:a', 'libopus', '-b:a', '64k', '-application', 'audio', '-frame_duration', '20',
-      '-f', 'rtp', `rtp://127.0.0.1:${port}`,
-    ],
-    { stdio: ['pipe', 'ignore', 'pipe'] }
-  );
-  let ffErr = '';
-  ff.stderr.on('data', (d) => {
-    ffErr += d;
-    if (ffErr.length > 8192) ffErr = ffErr.slice(-8192);
-  });
-  ff.on('error', (e) => log(`audio ffmpeg spawn error uid=${uid}: ${e?.message ?? e}`));
-
-  return {
-    write(payload) {
-      try {
-        ff.stdin.write(payload);
-      } catch {
-        /* pipe closing */
-      }
-    },
-    async stop() {
-      try {
-        ff.stdin.end();
-      } catch {
-        /* already gone */
-      }
-      await new Promise((r) => setTimeout(r, 300));
-      try {
-        ff.kill();
-      } catch {
-        /* already dead */
-      }
-      try {
-        rtpSock.close();
-      } catch {
-        /* already closed */
-      }
-      try {
-        pub.stdin.end();
-      } catch {
-        /* already gone */
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      try {
-        pub.kill();
-      } catch {
-        /* already dead */
-      }
-    },
-    tail: () => tail(ffErr || pubErr),
+  const endAll = () => {
+    for (const proc of procs) proc.kill('SIGKILL');
+    try {
+      sock?.close();
+    } catch {
+      /* already closed */
+    }
   };
-}
 
-async function spawnVideoPipeline(uid, ns, log) {
-  const track = `v-${uid}`;
+  const launch = (name, cmd, args, stdout) => {
+    const proc = spawn(cmd, args, { stdio: ['pipe', stdout, 'pipe'] });
+    procs.push(proc);
+    let err = '';
+    const broke = (what) => fail(new Error(`${name} ${what} :: stderr: ${tail(err)}`));
+    proc.on('error', (e) => broke(e.message));
+    proc.on('exit', (code, signal) => broke(`ended (${signal ?? `code ${code}`})`));
+    // The pipes are missing when the process had no file handles left. 'error' above reports that case.
+    for (const pipe of [proc.stdin, proc.stdout, proc.stderr]) pipe?.on('error', (e) => broke(e.message));
+    // Mask the token before cutting, so that no half of it is left. An address may still be incomplete here.
+    proc.stderr?.on('data', (d) => { err = maskToken(err + d).slice(-8192); });
+    return proc;
+  };
 
-  const pub = spawn('node', [STRAND, 'pub', ns, track], { stdio: ['pipe', 'ignore', 'pipe'] });
-  let pubErr = '';
-  pub.stderr.on('data', (d) => {
-    pubErr += d;
-    if (pubErr.length > 8192) pubErr = pubErr.slice(-8192);
-  });
+  let pub;
+  let ff;
   try {
-    await waitReady(pub, `pub:${track}`);
+    pub = launch('publisher', 'node', [STRAND, 'pub', ns, track], 'ignore');
+    await Promise.race([waitReady(pub, 'publisher'), failed]);
+    if (kind === 'video') {
+      ff = launch('ffmpeg', 'ffmpeg', [
+        '-f', 'mjpeg', '-use_wallclock_as_timestamps', '1', '-i', 'pipe:0',
+        '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-g', '30', '-b:v', '1M',
+        '-f', 'ivf', 'pipe:1',
+      ], 'pipe');
+      ff.stdout?.on('data', makeIvfParser((vp8Frame) => writeFramed(pub, vp8Frame)));
+    } else {
+      const port = allocRtpPort();
+      sock = listenRtp(port, (opusPacket) => writeFramed(pub, opusPacket), (e) => fail(e));
+      ff = launch('ffmpeg', 'ffmpeg', [
+        '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', 'pipe:0',
+        '-c:a', 'libopus', '-b:a', '64k', '-application', 'audio', '-frame_duration', '20',
+        '-f', 'rtp', `rtp://127.0.0.1:${port}`,
+      ], 'ignore');
+    }
   } catch (e) {
-    throw new Error(`${e?.message ?? e} :: strand stderr: ${tail(pubErr)}`);
+    failed.catch(() => {});
+    endAll();
+    throw e;
   }
-
-  const ff = spawn(
-    'ffmpeg',
-    [
-      '-f', 'mjpeg', '-use_wallclock_as_timestamps', '1', '-i', 'pipe:0',
-      '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-g', '30', '-b:v', '1M',
-      '-f', 'ivf', 'pipe:1',
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] }
-  );
-  let ffErr = '';
-  ff.stderr.on('data', (d) => {
-    ffErr += d;
-    if (ffErr.length > 8192) ffErr = ffErr.slice(-8192);
+  failed.catch((e) => {
+    endAll();
+    onEnd(e);
   });
-  ff.on('error', (e) => log(`video ffmpeg spawn error uid=${uid}: ${e?.message ?? e}`));
-
-  const pushIvf = makeIvfParser((vp8Frame) => writeFramed(pub, vp8Frame));
-  ff.stdout.on('data', pushIvf);
 
   return {
     write(payload) {
-      try {
-        ff.stdin.write(payload);
-      } catch {
-        /* pipe closing */
-      }
+      writeOrDrop(ff, payload);
     },
+    /** Let ffmpeg and then the publisher finish what they hold, then end them. */
     async stop() {
-      try {
-        ff.stdin.end();
-      } catch {
-        /* already gone */
-      }
-      await new Promise((r) => setTimeout(r, 300));
-      try {
-        ff.kill();
-      } catch {
-        /* already dead */
-      }
-      try {
-        pub.stdin.end();
-      } catch {
-        /* already gone */
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      try {
-        pub.kill();
-      } catch {
-        /* already dead */
-      }
+      stopping = true;
+      ff.stdin?.end();
+      await sleep(300);
+      ff.kill();
+      pub.stdin?.end();
+      await sleep(200);
+      endAll();
     },
-    tail: () => tail(ffErr || pubErr),
   };
 }
 
 /**
- * Spawn (lazily, per-kind) the encode+publish pipelines for one participant `uid` in namespace `ns`.
- * Nothing is spawned until the first `writeAudio`/`writeVideo` call for that kind arrives. Returns
- * `{writeAudio, writeVideo, touch, stop}`.
+ * The encode+publish pipelines for one participant `uid` in namespace `ns`. Nothing is spawned until the
+ * first `writeAudio`/`writeVideo` call for that kind arrives. Returns `{writeAudio, writeVideo, touch, stop}`.
  */
 export function spawnParticipant(uid, ns, log) {
-  let audio = null;
-  let audioPromise = null;
-  let video = null;
-  let videoPromise = null;
+  let stopped = false;
 
-  function getAudio() {
-    if (audio) return Promise.resolve(audio);
-    if (!audioPromise) {
-      audioPromise = spawnAudioPipeline(uid, ns, log)
-        .then((h) => {
-          audio = h;
-          return h;
-        })
-        .catch((e) => {
-          audioPromise = null; // allow a later retry rather than wedging permanently
-          throw e;
-        });
-    }
-    return audioPromise;
+  function lane(kind) {
+    let pipeline = null; // a promise while starting and running, null when a new frame may start one.
+    let retryAt = 0;
+    let waiting = 0; // bytes held for a pipeline that is still starting.
+    const ended = (e) => {
+      pipeline = null;
+      retryAt = Date.now() + RESTART_MS;
+      log(`${kind} pipeline failed uid=${uid}: ${e?.message ?? e}`);
+    };
+    return {
+      write(payload) {
+        if (stopped) return;
+        if (!pipeline) {
+          if (Date.now() < retryAt) return; // dropped, like any live frame that can't be encoded now.
+          pipeline = startPipeline(kind, uid, ns, ended);
+          waiting = 0;
+          pipeline.catch(ended);
+        }
+        if (waiting >= MAX_QUEUED) return;
+        waiting += payload.length;
+        pipeline.then((p) => {
+          waiting -= payload.length;
+          p.write(payload);
+        }, () => {});
+      },
+      // Waits for a pipeline that is still starting, so that no process is left behind.
+      stop: () => pipeline?.then((p) => p.stop(), () => {}),
+    };
   }
-  function getVideo() {
-    if (video) return Promise.resolve(video);
-    if (!videoPromise) {
-      videoPromise = spawnVideoPipeline(uid, ns, log)
-        .then((h) => {
-          video = h;
-          return h;
-        })
-        .catch((e) => {
-          videoPromise = null;
-          throw e;
-        });
-    }
-    return videoPromise;
-  }
+  const audio = lane('audio');
+  const video = lane('video');
 
   return {
-    writeAudio(payload) {
-      getAudio()
-        .then((h) => h.write(payload))
-        .catch((e) => log(`audio pipeline failed uid=${uid}: ${e?.message ?? e}`));
-    },
-    writeVideo(payload) {
-      getVideo()
-        .then((h) => h.write(payload))
-        .catch((e) => log(`video pipeline failed uid=${uid}: ${e?.message ?? e}`));
-    },
+    writeAudio: audio.write,
+    writeVideo: video.write,
     touch() {
       /* no-op placeholder: session.mjs owns the idle-timestamp map, this exists so callers can treat
        * every participant handle uniformly even before either pipeline has spawned. */
     },
     async stop() {
-      const tasks = [];
-      if (audio) tasks.push(audio.stop());
-      if (video) tasks.push(video.stop());
-      await Promise.allSettled(tasks);
+      stopped = true;
+      await Promise.allSettled([audio.stop(), video.stop()]);
     },
   };
 }
