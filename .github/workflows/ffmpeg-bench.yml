@@ -54,7 +54,7 @@ jobs:
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
       - name: build ffmpeg image (cache-warm only, image discarded)
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: containers/ffmpeg
           file: containers/ffmpeg/Dockerfile
@@ -168,7 +168,7 @@ jobs:
       # `load: true` puts each image in the local docker daemon for the harness to run.
       - name: build PR ffmpeg image
         if: steps.recipe.outputs.run_bench == 'true'
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: bridge-edge/containers/ffmpeg
           file: bridge-edge/containers/ffmpeg/Dockerfile
@@ -181,7 +181,7 @@ jobs:
 
       - name: build base-recipe baseline ffmpeg image
         if: steps.recipe.outputs.run_bench == 'true'
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: bridge-edge-base/containers/ffmpeg
           file: bridge-edge-base/containers/ffmpeg/Dockerfile
