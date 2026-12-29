@@ -35,6 +35,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The MoQ encoder container no longer stops on a malformed request. An invalid address
+  (`//`) ended the process before the secret was checked. After that check, broken
+  percent-encoding, a `null` body and a client that left mid-body also ended it.
+
 - `/bridge` works with the live MoQ relay again. The relay speaks MoQ draft 20, and the bridge's client
   still spoke draft 18, so every round trip ended with 502. The MoQ encoder container uses the
   same client and gets the same fix.
