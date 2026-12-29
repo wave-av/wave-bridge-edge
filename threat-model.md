@@ -38,11 +38,12 @@ program exists to eliminate).
 | 8 | AuthN / scope / entitlement / metering | ☐ delegated | Enforced by the **WAVE API gateway** (`authorize → scope → entitlement → rateLimit → meter`). |
 | 9 | x402 pay-per-use settlement | ☐ delegated | Challenge + on-chain settlement verification happen at the gateway / WAVE hub. The spoke forwards `X-Payment` untouched. |
 | 10 | DDoS / volumetric abuse | ☐ delegated | Cloudflare WAF + the gateway's per-org rate limiter. The spoke adds no per-caller counters. |
+| 11 | Caller without a key starts a paid container job on `/bridge` | ✅ | `/bridge` is routed straight to this worker, so `src/auth.ts` asks the gateway (`POST /v1/verify`) about the caller's own key before it touches the container. The gateway decides; any unclear answer refuses the request. |
 
 ## Invariants a spoke must preserve (do not regress)
 
 - **Never add an access decision in a spoke.** If you find yourself reading the key, stop — push it to
-  the gateway.
+  the gateway. `/bridge` does this through `POST /v1/verify`; it keeps no key store and never logs the key.
 - **Never inline a secret** in `wrangler.toml` or any tracked file (`wrangler secret put` only).
 - **Never cache an authenticated or payment-bearing request.**
 - **Always attach attribution headers server-side; never trust client-supplied `X-Wave-*`.**

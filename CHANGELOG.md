@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Security
 
+- `/bridge` needs a WAVE API key. Send `Authorization: Bearer <key>` with scope `moq:read` for GET or
+  `moq:write` for other methods. The WAVE API gateway checks the key, and a refused call starts no
+  container job. Before, anyone could start one (#148). Callers without a key now get 401.
 - The MoQ, MoQ encoder and SRT egress containers use Node.js 24.24.0, pinned by checksum. Before,
   they used the newest 24 release at build time, so an old build can lack the fix for
   CVE-2026-111497 (Node.js 24.22.1 or newer has it).
