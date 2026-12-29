@@ -126,7 +126,7 @@ const LLMS_TXT = `# WAVE — Bridge Edge
 
 ## Notes
 - /bridge needs a WAVE API key: Authorization: Bearer <key>, with scope moq:read (GET) or moq:write (other
-  methods). Without a key it answers 401, and no job runs.
+  methods). Without a key it answers 401, and no job runs. An organization gets 10 calls a minute.
 - Operated by WAVE Online, LLC.
 `;
 

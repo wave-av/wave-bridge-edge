@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format is based on
 - `/bridge` needs a WAVE API key. Send `Authorization: Bearer <key>` with scope `moq:read` for GET or
   `moq:write` for other methods. The WAVE API gateway checks the key, and a refused call starts no
   container job. Before, anyone could start one (#148). Callers without a key now get 401.
+- `/srt`, `/ndi`, `/omt`, `/playout` and `/egress` have the same key check, each with its own scope, for
+  when they are switched on. Today they still answer 501. The key is not passed to a container.
+- One organization can call the routes that start a container 10 times a minute per Cloudflare location.
+  More gets 429. The number is in `wrangler.toml`.
+- `/bridge?n=` with a value that is not a number runs 100 objects. Before, that job never ended.
 - The MoQ, MoQ encoder and SRT egress containers use Node.js 24.24.0, pinned by checksum. Before,
   they used the newest 24 release at build time, so an old build can lack the fix for
   CVE-2026-111497 (Node.js 24.22.1 or newer has it).

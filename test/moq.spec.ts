@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker";
 import { __testing } from "../src/moq";
 import type { MoqEnv } from "../src/moq";
+import { confirmKey, keyHeaders, openLimiter } from "./caller";
 
 // Mock the CF Containers helper so the activated-forward path is testable without a real DO runtime.
 const containerFetch = vi.fn(async (r: Request) => {
@@ -30,14 +31,12 @@ vi.mock("@cloudflare/containers", () => ({
 }));
 
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
-const baseEnv = env as unknown as MoqEnv;
+const baseEnv: MoqEnv = { ...(env as unknown as MoqEnv), BRIDGE_RATE_LIMITER: openLimiter };
 
 // The container-bound cases below are about forwarding, so their caller holds a key the gateway confirms.
 // The caller check itself is covered in bridge-auth.spec.ts.
-const keyed = (url: string) => new Request(url, { headers: { authorization: "Bearer test-key-not-real" } });
-beforeEach(() => {
-	vi.stubGlobal("fetch", async () => Response.json({ ok: true, principal: { scopes: ["moq:read"] } }));
-});
+const keyed = (url: string) => new Request(url, { headers: keyHeaders });
+beforeEach(() => confirmKey(["moq:read"]));
 
 async function call(req: Request, overrides: Partial<MoqEnv> = {}): Promise<Response> {
 	return worker.fetch(req, { ...baseEnv, ...overrides } as WorkerEnv);

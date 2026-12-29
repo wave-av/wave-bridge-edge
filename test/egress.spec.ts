@@ -18,13 +18,14 @@ import { env } from "cloudflare:test";
 // Raw-import the deployed wrangler.toml as a string (Vite `?raw`, Workers-pool compatible — no node:fs,
 // which the workerd runtime lacks). This is the inert-leak guard's source of truth: the actual config.
 import wranglerToml from "../wrangler.toml?raw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { selectEgress, selectRecordedPlayout, handleEgress, __testing, type RealtimeEgressSource } from "../src/egress";
 import { handleSrt, type BridgeEnv } from "../src/srt";
 import { handleNdi } from "../src/ndi";
 import { handleOmt } from "../src/omt";
 import { handlePlayout } from "../src/ffmpeg";
 import worker from "../src/worker";
+import { confirmKey, keyHeaders, openLimiter } from "./caller";
 
 // Mock the CF Containers helper so the activated-forward path (getContainer(ns,id).fetch()) is testable
 // without a real DO runtime — mirrors test/moq.spec.ts. A "bound" binding is one exposing idFromName.
@@ -36,11 +37,15 @@ vi.mock("@cloudflare/containers", () => ({
 
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
 
-const baseEnv = env as unknown as BridgeEnv;
+const baseEnv: BridgeEnv = { ...(env as unknown as BridgeEnv), BRIDGE_RATE_LIMITER: openLimiter };
 /** Minimal DurableObjectNamespace stub — present when it exposes idFromName (what bindingPresent checks). */
 const boundBinding = { idFromName: () => ({}) } as unknown as NonNullable<BridgeEnv["SRT_BRIDGE"]>;
 
-afterEach(() => containerFetch.mockClear());
+beforeEach(() => confirmKey());
+afterEach(() => {
+	containerFetch.mockClear();
+	vi.unstubAllGlobals();
+});
 
 function source(overrides: Partial<RealtimeEgressSource> = {}): RealtimeEgressSource {
 	return {
@@ -167,7 +172,7 @@ describe("selectEgress — fail-closed: unconfigured env yields the honest 501, 
 		// Proves the seam routes to the unmodified handler whose activation logic is intact — when a
 		// real binding IS present (a stub here), the existing handler forwards. The seam adds nothing.
 		const handler = selectEgress("srt", baseEnv);
-		const res = await handler!(new Request("https://bridge.wave.online/srt/play", { method: "POST" }), {
+		const res = await handler!(new Request("https://bridge.wave.online/srt/play", { method: "POST", headers: keyHeaders }), {
 			...baseEnv,
 			BRIDGE_FORWARD_ENABLED: "true",
 			SRT_BRIDGE: boundBinding,
@@ -227,7 +232,7 @@ describe("handleEgress — the realtime→baseband egress ENTRY route (#73 P1.5)
 	function post(body: unknown): Request {
 		return new Request("https://bridge.wave.online/egress", {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: { "content-type": "application/json", ...keyHeaders },
 			body: JSON.stringify(body),
 		});
 	}

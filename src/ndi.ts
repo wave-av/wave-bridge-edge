@@ -31,7 +31,8 @@
 //
 // Trust model (see threat-model.md): bridge.wave.online sits BEHIND the WAVE API gateway. The gateway runs
 // authorize → scope(ndi:read|ndi:write) → entitlement → meter, then forwards with x-wave-org /
-// x-wave-tier attribution headers. This worker is the origin; it makes NO access decision of its own.
+// x-wave-tier attribution headers. A request can also arrive here directly,
+// so forwardToContainer (srt.ts) asks the gateway about the caller's key before it touches a container.
 
 import { type BridgeEnv, bindingPresent, forwardToContainer } from "./srt";
 
@@ -73,15 +74,15 @@ function notActivatedBody(method: string) {
 /**
  * Handle /ndi/* requests.
  *
- * - Activated (flag ON + NDI_BRIDGE bound): forward verbatim to the container. This branch is the
+ * - Activated (flag ON + NDI_BRIDGE bound): forward a keyed request to the container. This branch is the
  *   spec'd SHAPE; it is unreachable today (no binding) so it cannot fabricate a stream.
  * - Not activated (the only real state today): honest typed 501 + Retry-After.
  */
 export async function handleNdi(request: Request, env: BridgeEnv): Promise<Response> {
 	if (ndiActivated(env)) {
 		// SHAPE: hand the request to the NDI container via getContainer (the MoQ pattern). Inert until the
-		// image + CF Containers land. The gateway has already authorized/scoped/metered upstream — pure forward.
-		return forwardToContainer(env.NDI_BRIDGE!, request);
+		// image + CF Containers land. It refuses a caller without a key.
+		return forwardToContainer(env.NDI_BRIDGE!, request, env, "ndi", NDI_SCOPES);
 	}
 	return Response.json(notActivatedBody(request.method), {
 		status: 501,

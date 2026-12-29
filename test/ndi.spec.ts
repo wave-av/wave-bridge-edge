@@ -14,9 +14,10 @@
 //   (f) /srt and /ndi are independent — activating one does not activate the other.
 
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker";
 import type { BridgeEnv } from "../src/srt";
+import { confirmKey, keyHeaders, openLimiter } from "./caller";
 
 // Mock the CF Containers helper so the activated-forward path (getContainer(ns,id).fetch()) is testable
 // without a real DO runtime — mirrors test/moq.spec.ts. A "bound" binding is one exposing idFromName.
@@ -27,11 +28,15 @@ vi.mock("@cloudflare/containers", () => ({
 }));
 
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
-const baseEnv = env as unknown as BridgeEnv;
+const baseEnv: BridgeEnv = { ...(env as unknown as BridgeEnv), BRIDGE_RATE_LIMITER: openLimiter };
 /** Minimal DurableObjectNamespace stub — present when it exposes idFromName (what bindingPresent checks). */
 const boundBinding = { idFromName: () => ({}) } as unknown as NonNullable<BridgeEnv["NDI_BRIDGE"]>;
 
-afterEach(() => containerFetch.mockClear());
+beforeEach(() => confirmKey());
+afterEach(() => {
+	containerFetch.mockClear();
+	vi.unstubAllGlobals();
+});
 
 async function call(req: Request, overrides: Partial<BridgeEnv> = {}): Promise<Response> {
 	return worker.fetch(req, { ...baseEnv, ...overrides } as WorkerEnv);
@@ -94,8 +99,8 @@ describe("NDI forward shape — fail-closed, never fabricates transport", () => 
 		expect(containerFetch).not.toHaveBeenCalled();
 	});
 
-	it("flag ON + real binding present → forwards verbatim to the container (shape works, no lie)", async () => {
-		const inbound = new Request("https://bridge.wave.online/ndi/play", { method: "POST" });
+	it("flag ON + real binding present → forwards a keyed call to the container (shape works, no lie)", async () => {
+		const inbound = new Request("https://bridge.wave.online/ndi/play", { method: "POST", headers: keyHeaders });
 		const res = await call(inbound, { BRIDGE_FORWARD_ENABLED: "true", NDI_BRIDGE: boundBinding });
 		expect(res.status).toBe(200);
 		expect(await res.text()).toBe("forwarded:POST");

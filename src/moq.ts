@@ -10,7 +10,7 @@
 // never fabricates a round-trip. No flag flip can make an absent container answer.
 import { Container, getContainer } from '@cloudflare/containers';
 import { resolvePoolSize, poolContainerId, isContainerStartFailure } from '@wave-av/container-pool';
-import { refuseWithoutKey } from './auth';
+import { refuseWithoutKey, type CallerCheckEnv } from './auth';
 
 /** Durable-Object-backed container running containers/moq/server.mjs (the proven MoQ strand). */
 export class MoqContainer extends Container<MoqEnv> {
@@ -30,7 +30,7 @@ export class MoqContainer extends Container<MoqEnv> {
   };
 }
 
-export interface MoqEnv {
+export interface MoqEnv extends CallerCheckEnv {
   /** CF Container binding for the hosted MoQ strand. Present once the [[containers]] block is
    *  provisioned on a CF-Containers-enabled account; absent → honest typed 501. */
   MOQ_BRIDGE?: DurableObjectNamespace<MoqContainer>;
@@ -133,11 +133,13 @@ export async function handleMoqBridge(request: Request, env: MoqEnv): Promise<Re
       headers: { 'retry-after': String(MOQ_RETRY_AFTER_SECONDS), 'cache-control': 'no-store' },
     });
   }
-  const url = new URL(request.url);
-  const refusal = await refuseWithoutKey(request, env.WAVE_MOQ_GATEWAY, requiredScope(request.method));
+  const refusal = await refuseWithoutKey(request, env, 'moq', MOQ_SCOPES);
   if (refusal) return refusal;
   // Bound the round-trip size at the edge too (defence in depth; the container also caps at 1000).
-  const n = Math.max(1, Math.min(1000, Number(url.searchParams.get('n') ?? 100)));
+  // Anything that is not a finite number becomes 100: NaN passes min/max, and the container's wait for
+  // NaN objects never ends.
+  const asked = Number(new URL(request.url).searchParams.get('n') ?? 100);
+  const n = Number.isFinite(asked) ? Math.max(1, Math.min(1000, Math.trunc(asked))) : 100;
   // Route onto the warm pool so warm instances are reused and the pool cap (max_instances) is never
   // exceeded. A random-per-call id here leaks a fresh cold instance every request → pool exhaustion →
   // "Maximum number of running container instances exceeded". Pool size is env-tunable (scale knob).
