@@ -1,10 +1,10 @@
 # Contributing to wave-bridge-edge
 
-Thanks for the interest. This repo is part of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation/blob/master/frameworks/protocol-plane/README.md) — Layer-2 Bridges (CF Containers running native broadcast-protocol binaries).
+Thanks for the interest. This repo is part of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation-public/blob/main/frameworks/protocol-plane/README.md) — Layer-2 Bridges (CF Containers running native broadcast-protocol binaries).
 
 ## Before you start
 
-1. Read the [Protocol Plane framework](https://github.com/wave-av/wave-foundation/blob/master/frameworks/protocol-plane/README.md) to understand where this repo sits in the 4-layer architecture.
+1. Read the [Protocol Plane framework](https://github.com/wave-av/wave-foundation-public/blob/main/frameworks/protocol-plane/README.md) to understand where this repo sits in the 4-layer architecture.
 2. Pick a protocol scope: `containers/srt/`, `containers/ndi/`, `containers/dante/`, `containers/omt/`, `containers/ffmpeg/`. PRs that touch multiple are fine if the change is cross-cutting (e.g., capabilities schema).
 3. Track work via [Issues](https://github.com/wave-av/wave-bridge-edge/issues) — the roadmap issue #1 is the master tracker.
 

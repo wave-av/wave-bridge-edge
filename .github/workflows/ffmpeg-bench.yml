@@ -2,14 +2,14 @@ name: ffmpeg-bench
 
 # ADVISORY A/B benchmark gate for FFmpeg container changes.
 #
-# Wired per governance/plans/ffmpeg9-lei/E3-MEASURE.md P4 (wave-conformance#49): the P2/P3 work
+# Wired per an internal measurement plan: earlier work
 # established that this repo's runners show enough host-noise variance (Welch p=0.92 on a control
 # arm) that a strict pass/fail threshold on N=3 CI-runner samples would be indistinguishable from
 # scheduling luck. This job is ADVISORY ONLY in v1 — it posts medians+spread for a human to read,
 # it does not block merge. A future revision may add a threshold once a noise-floor baseline has
 # been established on THIS runner class specifically (see E3-P3 "no-claim" verdicts).
 #
-# The benchmark harness (media-ab-ffmpeg9.mjs) lives in the PRIVATE wave-conformance repo and is
+# The benchmark harness (media-ab-ffmpeg9.mjs) lives in a PRIVATE harness repo and is
 # consumed here ONLY via an authenticated cross-repo checkout — never vendored/copied/paraphrased
 # into this public repo. If CONFORMANCE_REPO_PAT is not provisioned, this job no-ops harmlessly.
 
@@ -84,7 +84,7 @@ jobs:
 
   bench:
     # Gated: no-ops harmlessly until CONFORMANCE_REPO_PAT is provisioned (a fine-grained PAT or
-    # GitHub App installation token scoped to read wave-av/wave-conformance). Do not invent a
+    # GitHub App installation token scoped to read the harness repo). Do not invent a
     # secret here — this `if` is what keeps the job from failing when it isn't provisioned yet.
     needs: check-secret
     if: needs.check-secret.outputs.has_token == 'true'
@@ -99,7 +99,7 @@ jobs:
     steps:
       # persist-credentials: false on every checkout (repo convention, see _checks.yml).
       # It matters most for the harness checkout: without it CONFORMANCE_REPO_PAT is
-      # written into wave-conformance/.git/config and sits in the workspace while
+      # written into the harness checkout's .git/config and sits in the workspace while
       # PR-authored content (the Dockerfile) is built and executed later in this job.
       - name: checkout bridge-edge (PR head)
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -116,7 +116,7 @@ jobs:
           path: bridge-edge-base
           persist-credentials: false
 
-      - name: checkout wave-conformance harness (private, cross-repo)
+      - name: checkout benchmark harness (private, cross-repo)
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: wave-av/wave-conformance
@@ -219,7 +219,7 @@ jobs:
             echo "## ffmpeg A/B bench — ADVISORY (no pass/fail threshold in v1)"
             echo
             echo "N=3 smoke subset. Reported as medians + spread only — this repo's CI runners"
-            echo "show enough host-noise variance (see wave-conformance#49 / E3-P3: a control-arm"
+            echo "show enough host-noise variance (from earlier measurements: a control-arm"
             echo "Welch test on N=5 came back p=0.92) that a hard threshold on N=3 would be"
             echo "indistinguishable from scheduling luck. Read the numbers; don't auto-gate on them."
             echo

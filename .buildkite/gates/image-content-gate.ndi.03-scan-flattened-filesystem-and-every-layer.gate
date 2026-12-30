@@ -9,7 +9,7 @@
 # gh-env: BUILD_ARGS=
 # gh-env: FORBID=libndi|ndi-discovery-server|ndi-record|ndi-embedded-bridge|ndi-benchmark
 # gh-env: CONTROL=usr/local/bin/entrypoint.sh
-# gh-env: REASON=wave-av/wave-ndi-edge containers/ndi/LICENSING.md
+# gh-env: REASON=the internal WAVE note on NDI licensing
 # gh-env: ADVISORY=false
 # Run by .buildkite/scripts/lib/common.sh as `bash -e <this file>` (GH default shell), or `bash -eo pipefail` when the step set `shell: bash`.
 set -euo pipefail

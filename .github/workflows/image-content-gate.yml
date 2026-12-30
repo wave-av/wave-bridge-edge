@@ -3,23 +3,23 @@
 # VENDORED, NOT CALLED — and the reason is a defect this file's own first revision walked into.
 #
 # The first attempt called the shared reusable gate directly:
-#   uses: wave-av/wave-foundation/.github/workflows/image-content-gate.yml@<sha>
+#   uses: <private repo>/.github/workflows/image-content-gate.yml@<sha>
 # That produced a **startup_failure**: no jobs, no logs, and NO CHECK ON THE PR AT ALL. `gh pr checks`
 # listed every other gate green and simply omitted this one, so the PR read CLEAN and merged.
 #
 # Cause: **a PUBLIC repository cannot call a reusable workflow stored in a PRIVATE one.**
-# `wave-foundation` is private, this repo is public, and setting the callee to
+# The shared gate's repo is private, this repo is public, and setting the callee to
 # `access_level=organization` does NOT lift that — it governs which org repos may call it, not the
 # public/private boundary.
 #
 # The "precedent" cited when this was written — `issue-ops-triage.yml` here, calling
-# `wave-foundation/.github/workflows/io-triage.yml@<sha>` — is NOT a working precedent. Measured
+# a private `io-triage.yml@<sha>` — is NOT a working precedent. Measured
 # 2026-08-31: it has concluded **failure on all 5 of its runs**, against a control (`test.yml`)
 # that succeeds, i.e. this repo's CI is fine and that specific cross-repo call is not. Its PRESENCE
-# was mistaken for evidence that it FUNCTIONS. See wave-av/wave-foundation#1321.
+# was mistaken for evidence that it FUNCTIONS.
 #
 # So the gate body is vendored here verbatim from the merged
-# `wave-foundation/.github/workflows/image-content-gate.yml`. That matches what `foundation-gate.yml`
+# shared `image-content-gate.yml`. That matches what `foundation-gate.yml`
 # in this repo already does with `checks.yml` ("Mirrors ... keep them in sync"). The cost is drift:
 # a fix upstream does not reach this copy by itself.
 #
@@ -59,11 +59,11 @@ jobs:
       DOCKERFILE: ''
       BUILD_ARGS: ''
       # Vizrt-licensed NDI runtime and tool binaries. Baking one into a pushed layer is
-      # redistribution WAVE holds no position for — wave-av/wave-ndi-edge containers/ndi/LICENSING.md
+      # redistribution WAVE holds no position for, as its internal NDI licensing note explains.
       FORBID: 'libndi|ndi-discovery-server|ndi-record|ndi-embedded-bridge|ndi-benchmark'
       # Positive control: COPY'd by containers/ndi/Dockerfile. Absent => exit 2, never a clean zero.
       CONTROL: usr/local/bin/entrypoint.sh
-      REASON: 'wave-av/wave-ndi-edge containers/ndi/LICENSING.md'
+      REASON: 'the internal WAVE note on NDI licensing'
       ADVISORY: 'false'
     steps:
       - name: checkout

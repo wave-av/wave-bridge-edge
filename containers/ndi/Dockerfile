@@ -12,7 +12,7 @@
 # Both layer into the same gateway scope/auth/x402 settle path.
 #
 # ⚠️ LICENSE GATE: NDI SDK redistribution for server-side container use is gated
-# on Vizrt commercial-license clearance (wave-foundation task #142). This
+# on Vizrt commercial-license clearance (tracked internally). This
 # Dockerfile builds the ADAPTER ONLY — NDI Library binary is fetched at runtime
 # from a Vizrt-authorized URL via NDI_SDK_URL once licensing closes.
 #
@@ -20,8 +20,8 @@
 #
 # This is the fleet-wide rule, not a local choice: the NDI runtime is operator-installed or fetched at
 # run time from a Vizrt-authorized source, NEVER committed and NEVER baked into an image. Headers may be
-# vendored under the SDK's MIT grant (SDK docs §4.1); the runtime may not. Written out in
-# wave-av/wave-ndi-edge → containers/ndi/LICENSING.md; reference implementation in wave-av/wave-ndi.
+# vendored under the SDK's MIT grant (SDK docs §4.1); the runtime may not. WAVE keeps
+# the written-out version in an internal licensing note.
 # NDI® is a registered trademark of Vizrt NDI AB — https://ndi.video
 
 FROM golang:1.26-bookworm AS builder

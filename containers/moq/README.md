@@ -7,7 +7,7 @@ product — a Cloudflare Worker + Durable Object). It is fronted by `wave-bridge
 ## Why this strand is hostable (and SRT/NDI are not, yet)
 
 CF Containers have **no public UDP ingress** — they are Worker-fronted and reach the network via
-*outbound* connections (that's why `wave-mux-engine` *pulls* its source rather than receiving a push).
+*outbound* connections (that's why WAVE's media engine *pulls* its source rather than receiving a push).
 A public `srt://` / NDI listener therefore cannot run here. MoQ is different: the strand reaches the
 relay over an **outbound WebSocket/TLS** connection, which works perfectly from inside a container. So
 MoQ is the strand that genuinely runs in the cloud; `/srt` and `/ndi` stay honest-501 at the edge

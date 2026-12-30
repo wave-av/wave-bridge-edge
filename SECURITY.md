@@ -8,7 +8,7 @@ We aim to acknowledge reports within 2 business days and provide a disclosure ti
 
 ## Scope
 
-This repository hosts the Layer-2 Bridges container plane of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation/blob/master/frameworks/protocol-plane/README.md). Security concerns in scope:
+This repository hosts the Layer-2 Bridges container plane of the [WAVE Protocol Plane](https://github.com/wave-av/wave-foundation-public/blob/main/frameworks/protocol-plane/README.md). Security concerns in scope:
 
 - Container escape / privilege escalation in any vendored binary (libsrt, NDI Library, libomtnet/libvmx, ffmpeg, AVM)
 - Protocol-level vulnerabilities (e.g., libsrt handshake parsing, ffmpeg demuxer issues)

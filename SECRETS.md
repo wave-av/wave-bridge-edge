@@ -10,7 +10,7 @@
 | `CLOUDFLARE_ACCOUNT_ID` | Helper for wrangler-action (some commands accept it via env) | `deploy.yml` | Never rotates (it's an ID, not a secret — kept secret-form for consistency) |
 | `CONFORMANCE_REPO_PAT` | Read-only cross-repo checkout of the private conformance harness for the advisory ffmpeg A/B bench. **Not yet provisioned** — `ffmpeg-bench.yml` no-ops until an operator sets it. | `ffmpeg-bench.yml` | Quarterly. Scope: fine-grained PAT (or GitHub App installation token) with **Contents: Read** on the single harness repo only. Set via `gh secret set CONFORMANCE_REPO_PAT -R wave-av/wave-bridge-edge` |
 
-> 🚧 **Long-term:** these tokens will be replaced by Doppler→GH sync with auto-rotation (wave-foundation task #111). Until then, set a calendar reminder for the next rotation.
+> 🚧 **Long-term:** these tokens will be replaced by Doppler→GH sync with auto-rotation (planned). Until then, set a calendar reminder for the next rotation.
 
 ## Worker runtime secrets (set via `wrangler secret put`)
 
@@ -50,8 +50,8 @@ _(none currently)_
 
 ## See also
 
-- `wave-foundation/docs/conventions/url-naming.md` — what `deploy.yml` routes to
-- `wave-foundation/scripts/consume.sh` — vendoring shared rules
+- WAVE's internal URL naming rules — what `deploy.yml` routes to
+- WAVE's internal `consume.sh` script — vendoring shared rules
 - This repo's `wrangler.toml` — the `# SECRETS` block lists every runtime secret the worker expects
 
 
