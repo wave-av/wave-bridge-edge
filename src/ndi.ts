@@ -34,7 +34,7 @@ import { type BridgeEnv, bindingPresent, forwardToContainer } from "./srt";
 /** Seconds a client should wait before retrying — activation is operator-gated, not transient. */
 const NDI_RETRY_AFTER_SECONDS = 86_400; // 24h: this is a productization gate, not a blip.
 
-/** Canonical gateway scopes for this protocol (the API gateway scopes.ts rw("ndi"), PR #71 / #281).
+/** Canonical gateway scopes for this protocol (the API gateway scopes.ts rw("ndi")).
  *  GET/HEAD → ndi:read, mutating verbs → ndi:write. NOT "ndi:stream" — read/write is the vocabulary. */
 const NDI_SCOPES = { read: "ndi:read", write: "ndi:write" } as const;
 

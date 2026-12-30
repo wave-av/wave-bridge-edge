@@ -57,7 +57,7 @@ export function bindingPresent(ns: { idFromName?: unknown } | undefined): boolea
 /** Seconds a client should wait before retrying — activation is operator-gated, not transient. */
 const SRT_RETRY_AFTER_SECONDS = 86_400; // 24h: this is a productization gate, not a blip.
 
-/** Canonical gateway scopes for this protocol (the API gateway scopes.ts rw("srt"), PR #71 / #281).
+/** Canonical gateway scopes for this protocol (the API gateway scopes.ts rw("srt")).
  *  GET/HEAD → srt:read, mutating verbs → srt:write. NOT "srt:stream" — read/write is the vocabulary. */
 const SRT_SCOPES = { read: "srt:read", write: "srt:write" } as const;
 
