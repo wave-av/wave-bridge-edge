@@ -4,7 +4,7 @@
 // Local Agent host-mode mDNS, NOT in-container mDNS) to MoQ tracks.
 //
 // SCAFFOLD STAGE — protocol path returns NotImplemented until (a) Newtek
-// commercial license clearance (foundation task #142) lets us bundle NDI
+// commercial license clearance (tracked internally) lets us bundle NDI
 // Library and (b) the wave-agent host-mode discovery flow lands (wave-agent
 // issue #4). Build smoke-passes; runtime emits NotImplemented.
 package main

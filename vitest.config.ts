@@ -1,5 +1,5 @@
-// wave-bridge-edge — Workers-pool test config (mirrors the estate convention; see
-// wave-spoke-template/vitest.config.ts). Runs the SRT-route suite inside the real workerd runtime
+// wave-bridge-edge — Workers-pool test config (mirrors the convention that other
+// WAVE services use). Runs the SRT-route suite inside the real workerd runtime
 // via @cloudflare/vitest-plugin, loading the deployed wrangler.toml so the test env matches
 // production bindings/vars. The deployed wrangler.toml keeps the [[containers]] srt-bridge binding
 // COMMENTED OUT (image unpushed + CF Containers off), so there is no SRT_BRIDGE binding in tests —

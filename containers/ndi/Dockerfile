@@ -20,8 +20,8 @@
 #
 # This is the fleet-wide rule, not a local choice: the NDI runtime is operator-installed or fetched at
 # run time from a Vizrt-authorized source, NEVER committed and NEVER baked into an image. Headers may be
-# vendored under the SDK's MIT grant (SDK docs §4.1); the runtime may not. Written out in
-# wave-av/wave-ndi-edge → containers/ndi/LICENSING.md; reference implementation in wave-av/wave-ndi.
+# vendored under the SDK's MIT grant (SDK docs §4.1); the runtime may not. WAVE keeps
+# the written-out version in an internal licensing note.
 # NDI® is a registered trademark of Vizrt NDI AB — https://ndi.video
 
 FROM golang:1.26-bookworm AS builder

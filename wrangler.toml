@@ -12,7 +12,7 @@ workers_dev = false
 # to exactly the protocol paths (and /health for liveness) while leaving the apex `/` to Core-Origin,
 # so a receipt becomes obtainable WITHOUT changing the Core-Origin app's routing.
 #
-# ROUTES PLACEMENT LAW (config-no-silent-noop, mirrors wave-realtime-edge/wave-media-edge): `routes`
+# ROUTES PLACEMENT LAW (config-no-silent-noop, mirrors sibling edge repos): `routes`
 # MUST be a top-level key BEFORE any [table] header (e.g. before [vars]). A `routes` key placed after a
 # [table] is parsed as that table's field and SILENTLY ignored ("Unexpected fields…routes") — the
 # routes never attach. zone_name="wave.online" + path patterns = Worker Routes (not custom_domain;

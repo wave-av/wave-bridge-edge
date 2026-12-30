@@ -59,11 +59,11 @@ jobs:
       DOCKERFILE: ''
       BUILD_ARGS: ''
       # Vizrt-licensed NDI runtime and tool binaries. Baking one into a pushed layer is
-      # redistribution WAVE holds no position for — wave-av/wave-ndi-edge containers/ndi/LICENSING.md
+      # redistribution WAVE holds no position for, as its internal NDI licensing note explains.
       FORBID: 'libndi|ndi-discovery-server|ndi-record|ndi-embedded-bridge|ndi-benchmark'
       # Positive control: COPY'd by containers/ndi/Dockerfile. Absent => exit 2, never a clean zero.
       CONTROL: usr/local/bin/entrypoint.sh
-      REASON: 'wave-av/wave-ndi-edge containers/ndi/LICENSING.md'
+      REASON: 'the internal WAVE note on NDI licensing'
       ADVISORY: 'false'
     steps:
       - name: checkout
